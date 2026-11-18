@@ -1,0 +1,37 @@
+"""TAP Aydlette VDR AWS adapter AppConfig."""
+
+from tap_plugins.base import TapPluginConfig
+
+
+class AydletteVdrAwsConfig(TapPluginConfig):
+    """No models of its own: one collector that writes aydlette_vdr's declarations and observations from aws_core."""
+
+    def ready(self) -> None:
+        super().ready()
+        from tap_cares.registry import register_collector
+
+        from tap_plugin.aydlette_vdr_aws.collectors.aws_observer.collector import AwsObserverCollector
+        from tap_plugin.aydlette_vdr_aws.collectors.outside_in.collector import AwsOutsideInCollector
+
+        register_collector(
+            key="aws_observer",
+            scope="aydlette_vdr_aws",
+            cls=AwsObserverCollector,
+            name="Aydlette VDR AWS Observer",
+            description=(
+                "Turns aws_core's nodes into the vulnerability-evidence method's inputs: component declarations from "
+                "resource tags, inside-out internet-path observations and configured flows. Reads the grid, calls no AWS "
+                "API and needs no credential; run it after each aws_core sweep."
+            ),
+        )
+        register_collector(
+            key="outside_in",
+            scope="aydlette_vdr_aws",
+            cls=AwsOutsideInCollector,
+            name="Aydlette VDR AWS Outside-In Probe",
+            description=(
+                "Probes every internet endpoint aws_core knows (CloudFront, API Gateway, Lambda URLs, Cognito domains, "
+                "load balancers, S3) with one TLS connection and one GET, and records whether a path from the internet "
+                "exists, attributed by hostname. No credentials, no AWS API. Run it at least daily (REQ-IRV-3)."
+            ),
+        )

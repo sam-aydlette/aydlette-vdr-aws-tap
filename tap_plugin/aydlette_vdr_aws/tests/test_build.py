@@ -1,0 +1,111 @@
+"""The GRIFT batch the collector submits, built from plain resources."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from tap_plugin.aydlette_vdr_aws import build
+from tap_plugin.aydlette_vdr_aws.observe import AWS, Edge, Resource
+
+NOW = datetime(2026, 11, 18, 12, tzinfo=UTC)
+TAGS = {"ExposureIntent": "internal", "DataSensitivity": "internal"}
+
+
+def R(t, eid, arn=None, tg=None, fields=None, cfg=None):  # noqa: N802
+    return Resource(eid, AWS + t, eid, arn or f"arn:{eid}", fields or {}, cfg or {}, tg)
+
+
+def nodes_of(doc, etype):
+    return [n for n in doc["batches"][0]["nodes"] if n["entity"]["entity_type"] == etype]
+
+
+def edges_of(doc, etype):
+    return [e["edge"] for e in doc["batches"][0]["edges"] if e["edge"]["edge_type"] == etype]
+
+
+def site():
+    cdn = R("cloudfront_distribution", "cdn", tg={**TAGS, "ExposureIntent": "public-edge", "DataSensitivity": "public",
+                                                  "Component": "site-cdn"}, fields={"enabled": True},
+            cfg={"Origins": {"Items": [{"Id": "s3", "DomainName": "site.s3.us-east-2.amazonaws.com"}]}})  # fmt: skip
+    bucket = R("s3_bucket", "bucket", tg={**TAGS, "ExposureIntent": "public-backed", "DataSensitivity": "public",
+                                          "ReceivesFrom": "site-cdn:public"},
+               fields={"name": "site", "public_access_blocked": True})  # fmt: skip
+    untagged = R("dynamodb_table", "table")
+    return [cdn, bucket, untagged]
+
+
+def test_only_tagged_resources_are_declared():
+    doc, counts = build.build_document(site(), [], NOW)
+    keys = sorted(n["node"]["declaration_key"] for n in nodes_of(doc, build.DECLARATION))
+    assert keys == ["arn:bucket", "site-cdn"] and counts["declarations"] == 2
+
+
+def test_resources_sharing_a_component_get_one_declaration():
+    a = R("lambda", "a", tg={**TAGS, "Component": "api"})
+    b = R("apigateway_http_api", "b", tg={**TAGS, "Component": "api"})
+    doc, _ = build.build_document([a, b], [], NOW)
+    (decl,) = nodes_of(doc, build.DECLARATION)
+    assert decl["node"]["declaration_key"] == "api"
+    assert sorted(e["to_entity_id"] for e in edges_of(doc, "DECLARES_COMPONENT__aydlette_vdr")) == ["a", "b"]
+
+
+def test_a_component_whose_resources_disagree_declares_nothing_and_says_why():
+    a = R("lambda", "a", tg={**TAGS, "Component": "api"})
+    b = R("lambda", "b", tg={**TAGS, "Component": "api", "ExposureIntent": "public-backed"})
+    (decl,) = nodes_of(build.build_document([a, b], [], NOW)[0], build.DECLARATION)
+    assert decl["node"]["exposure_intent"] is None and decl["node"]["data"] == []
+    assert "disagree on exposure_intent" in decl["node"]["note"]
+
+
+def test_receives_from_becomes_a_declared_flow_between_the_two_resources():
+    doc, counts = build.build_document(site(), [], NOW)
+    (flow,) = nodes_of(doc, build.FLOW)
+    assert flow["node"]["carries"] == ["public"] and flow["node"]["metadata_reason"] is None
+    assert [e["to_entity_id"] for e in edges_of(doc, "FLOW_SOURCE__aydlette_vdr")] == ["cdn"]
+    assert [e["to_entity_id"] for e in edges_of(doc, "FLOW_TARGET__aydlette_vdr")] == ["bucket"]
+    assert counts["declared_flows"] == 1
+
+
+def test_an_unknown_sender_is_counted_not_invented():
+    bucket = R(
+        "s3_bucket", "bucket", tg={**TAGS, "ReceivesFrom": "nobody:public"}, fields={"public_access_blocked": True}
+    )
+    doc, counts = build.build_document([bucket], [], NOW)
+    assert nodes_of(doc, build.FLOW) == [] and counts["flows_unresolved_sender"] == 1
+
+
+def test_observations_cover_paths_and_configured_flows():
+    doc, counts = build.build_document(site(), [], NOW)
+    obs = {n["node"]["observation_key"]: n["node"] for n in nodes_of(doc, build.OBSERVATION)}
+    assert obs["arn:cdn|internet-path"]["path_found"] is True
+    assert obs["arn:bucket|internet-path"]["path_found"] is False
+    assert obs["arn:table|internet-path"]["method"] == "aws-api-only"
+    assert obs["arn:cdn>arn:bucket|flow"]["kind"] == "flow"
+    assert all(o["observed_at"] == NOW.isoformat() and o["observer"] == "inside-out" for o in obs.values())
+    assert counts["flows"] == 1
+
+
+def test_identities_are_stable_across_runs():
+    """A rerun must update the same nodes, not add new ones."""
+
+    def keys(doc):
+        return sorted(str(sorted(n["node"].items())) for n in doc["batches"][0]["nodes"]
+                      if n["entity"]["entity_type"] != build.OBSERVATION)  # fmt: skip
+
+    first, _ = build.build_document(site(), [], NOW)
+    second, _ = build.build_document(site(), [], datetime(2026, 11, 19, tzinfo=UTC))
+    assert keys(first) == keys(second)
+    obs_keys = [sorted(n["node"]["observation_key"] for n in nodes_of(d, build.OBSERVATION)) for d in (first, second)]
+    assert obs_keys[0] == obs_keys[1]
+
+
+def test_every_edge_starts_at_a_node_in_the_batch():
+    doc, _ = build.build_document(site(), [Edge("INVOKES_LAMBDA__aws_core", "bucket", "table")], NOW)
+    batch = doc["batches"][0]
+    present = {(n["entity"]["entity_type"], str(sorted({k: n["node"][k] for k in e["edge"]["from_key"]["key"]}.items())))
+               for n in batch["nodes"] for e in batch["edges"]
+               if n["entity"]["entity_type"] == e["edge"]["from_key"]["entity_type"]
+               and all(k in n["node"] for k in e["edge"]["from_key"]["key"])}  # fmt: skip
+    for e in batch["edges"]:
+        fk = e["edge"]["from_key"]
+        assert (fk["entity_type"], str(sorted(fk["key"].items()))) in present

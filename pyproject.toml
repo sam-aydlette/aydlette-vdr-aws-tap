@@ -1,0 +1,29 @@
+# Identity chain: slug = "aydlette_vdr_aws" · distribution = "aydlette-vdr-aws-tap" · import namespace = "tap_plugin.aydlette_vdr_aws"
+[project]
+name = "aydlette-vdr-aws-tap"
+description = "TAP plugin: the AWS adapter for the vulnerability-evidence method (samaydlette.com/research/vulnerability-evidence.html)."
+requires-python = ">=3.14"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "LICENSES/*"]
+authors = [{ name = "Sam Aydlette" }]
+dynamic = ["version"]
+dependencies = ["aydlette-vdr-tap", "aws-core-tap"]
+
+[project.entry-points."tap.plugins"]
+aydlette_vdr_aws = "tap_plugin.aydlette_vdr_aws.apps:AydletteVdrAwsConfig"
+
+[dependency-groups]
+dev = ["pytest>=8.3"]
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.version.raw-options]
+fallback_version = "0.0.0"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["tap_plugin/aydlette_vdr_aws"]

@@ -1,0 +1,95 @@
+"""The AWS observer collector: declarations from tags, inside-out observations and configured flows, from aws_core.
+
+A derived collector. Its input is aws_core's nodes on the grid, not AWS. It calls no AWS API and needs no credential, so
+it is only as fresh as the last aws_core sweep: each observation's `observed_at` is the time this collector ran, and
+the sweep time of the facts it read is in the batch description. Run it after every aws_core sweep.
+
+It writes one GRIFT batch:
+
+* a component declaration for each set of tagged resources (by `Component` tag, else per resource), pointing at every
+  resource it declares (`DECLARES_COMPONENT`);
+* an inside-out `internet-path` observation for each resource a rule covers (observe.py), keyed by the resource, so a
+  rerun overwrites it and the node history keeps the trail;
+* a `flow` observation for each configured flow, from its sender to its receiver;
+* a declared flow for each `ReceivesFrom` entry, from every resource of the sending component to every resource of the
+  receiving one (`FLOW_SOURCE`, `FLOW_TARGET`).
+
+Resources no rule covers are counted in the run summary and left unobserved, so the gap shows as G7.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from django.apps import apps
+from tap_cares.collectors import CollectorBase
+
+from tap_grid.gryphon import read_scope
+from tap_grid.models import BaseModel
+
+from ... import observe
+from ...build import build_document
+
+EDGE_TYPES = ("INVOKES_LAMBDA__aws_core", "REFERENCES_SECURITY_GROUP__aws_core", "DEPLOYS_API__aws_core")
+
+_SITE_STARTED = "a1f0"
+_SITE_DONE = "a1f1"
+_SITE_NOTHING = "a1f2"
+
+
+def _arn(row: Any, cfg: dict[str, Any]) -> str | None:
+    for name in (f.name for f in row._meta.fields):
+        if name.endswith("_arn") and getattr(row, name):
+            return str(getattr(row, name))
+    for key in ("Arn", "ARN", "FunctionArn", "SecurityGroupArn"):
+        if cfg.get(key):
+            return str(cfg[key])
+    return None
+
+
+def load_resources(*, db_alias: str = "default") -> tuple[list[observe.Resource], list[observe.Edge]]:
+    """Every aws_core node with its fields, configuration and tags, and the aws_core edges the rules read."""
+    scope = read_scope.DEFAULT_SCOPE
+    out: list[observe.Resource] = []
+    for model in apps.get_app_config("aws_core").get_models():
+        etype = getattr(model, "ENTITY_TYPE", None)
+        if not etype or not issubclass(model, BaseModel) or not hasattr(model, "configuration"):
+            continue
+        for row in read_scope.node_relation(scope, model, db_alias=db_alias):
+            cfg = row.configuration if isinstance(row.configuration, dict) else {}
+            fields = {
+                f.name: getattr(row, f.name) for f in row._meta.fields if f.name not in ("configuration", "flip_map")
+            }
+            out.append(observe.Resource(
+                entity_id=str(row.entity_id), entity_type=etype, name=getattr(row, "name", "") or "",
+                arn=_arn(row, cfg), fields=fields, configuration=cfg,
+                tags=getattr(row, "tags", None) if isinstance(getattr(row, "tags", None), dict) else None,
+            ))  # fmt: skip
+    rel = read_scope.edge_relation(scope, db_alias=db_alias).filter(edge_type__in=EDGE_TYPES)
+    edges = [
+        observe.Edge(t, str(a), str(b)) for t, a, b in rel.values_list("edge_type", "from_entity_id", "to_entity_id")
+    ]
+    return out, edges
+
+
+class AwsObserverCollector(CollectorBase):
+    """Turns aws_core's facts into the method's declarations and inside-out observations."""
+
+    def run(self) -> None:
+        self.record_info(_SITE_STARTED, "RUN_STARTED", "Reading aws_core nodes.")
+        self.declare_no_surfaces()
+        resources, edges = load_resources()
+        if not resources:
+            self.summary = "No aws_core nodes on the grid: nothing to observe."
+            self.record_info(_SITE_NOTHING, "NOTHING_TO_DO", self.summary)
+            return
+        doc, counts = build_document(resources, edges, datetime.now(UTC))
+        self.submit_grift(doc)
+        self.summary = (
+            f"{counts.get('declarations', 0)} declarations over {counts.get('declared_resources', 0)} tagged resources; "
+            f"{counts.get('paths_found', 0)} internet paths, {counts.get('no_path', 0)} without; {counts.get('flows', 0)} flows; "
+            f"{counts.get('declared_flows', 0)} declared flows ({counts.get('flows_unresolved_sender', 0)} ReceivesFrom senders "
+            f"not found); {counts.get('declared_but_no_rule', 0)} declared resources no rule covers (unobserved, G7)."
+        )
+        self.record_info(_SITE_DONE, "BATCH_SUBMITTED", self.summary, message_data=counts)

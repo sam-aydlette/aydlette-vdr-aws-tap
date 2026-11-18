@@ -1,0 +1,204 @@
+"""The AWS observer's GRIFT batch, built from aws_core resources. Pure: no Django, no TAP import, so it is unit-tested.
+
+Identities are stable across runs: a declaration is keyed by its `Component` tag (else the resource ARN), an observation
+by (resource, kind) or (sender, receiver), a declared flow by (sender, receiver). A rerun therefore updates the same
+nodes, and each node's history is the evidence trail.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections import Counter, defaultdict
+from datetime import datetime
+from typing import Any
+
+from . import observe, tags
+
+SOURCE = "aydlette_vdr_aws"
+DECLARATION = "aydlette_vdr__declaration"
+OBSERVATION = "aydlette_vdr__observation"
+FLOW = "aydlette_vdr__declared_flow"
+DIMS = {"fedramp.rule": "vdr"}
+BATCH_SOURCE = "plugins.aydlette_vdr_aws.collectors.aws_observer"
+
+
+def build_document(
+    resources: list[observe.Resource], edges: list[observe.Edge], now: datetime, prefix: str = ""
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The GRIFT batch and the run's counts. Pure apart from the inputs."""
+    stamp = now.isoformat()
+    nodes: list[dict[str, Any]] = []
+    out_edges: list[dict[str, Any]] = []
+    counts: Counter[str] = Counter()
+
+    def edge(from_key: dict[str, Any], to_id: str, etype: str) -> None:
+        out_edges.append({
+            "entity": {"ref": f"e{len(out_edges)}", "entity_type": "edge", "name": etype, "dimensions": dict(DIMS)},
+            "edge": {"from_key": from_key, "to_entity_id": to_id, "edge_type": etype, "properties": {}},
+        })  # fmt: skip
+
+    # Declarations from tags, one per Component (REQ-IRV-7) or per resource.
+    groups: dict[str, list[observe.Resource]] = defaultdict(list)
+    parsed: dict[str, tags.TagDeclaration] = {}
+    for r in resources:
+        if not tags.declares(r.tags, prefix):
+            continue
+        d = tags.parse(r.tags, prefix, r.entity_type)
+        parsed[r.entity_id] = d
+        groups[d.component or r.arn or r.entity_id].append(r)
+    for key, members in sorted(groups.items()):
+        ds = [parsed[m.entity_id] for m in members]
+        first = ds[0]
+        disagree = [f for f in ("exposure_intent", "data", "mission_critical", "agency_scope")
+                    if any(getattr(d, f) != getattr(first, f) for d in ds)]  # fmt: skip
+        problems = sorted({p for d in ds for p in d.problems}) + (
+            [f"resources sharing Component={key} disagree on {', '.join(disagree)}"] if disagree else []
+        )
+        notes = sorted({n for d in ds for n in d.notes})
+        node_key = {"source": SOURCE, "declaration_key": key}
+        nodes.append({
+            "entity": {"ref": f"d{len(nodes)}", "entity_type": DECLARATION, "name": f"Declaration {key}"[:255],
+                       "dimensions": dict(DIMS)},
+            "node": {**node_key,
+                     "exposure_intent": None if disagree else first.exposure_intent,
+                     "exposure_rationale": first.exposure_rationale,
+                     "data": [] if disagree else first.data,
+                     "mission_critical": any(d.mission_critical for d in ds),
+                     "agency_scope": "multi" if any(d.agency_scope != "single" for d in ds) else "single",
+                     "classified_by": first.classified_by, "criticality_judged_by": first.criticality_judged_by,
+                     "note": "; ".join([f"From AWS tags on {len(members)} resource(s)."] + problems + notes)},
+        })  # fmt: skip
+        for m in members:
+            edge({"entity_type": DECLARATION, "key": node_key}, m.entity_id, "DECLARES_COMPONENT__aydlette_vdr")
+        counts["declarations"] += 1
+        counts["declared_resources"] += len(members)
+
+    # Declared flows from ReceivesFrom: the sender is a Component value, else an ARN.
+    by_arn = {r.arn: r for r in resources if r.arn}
+    for _key, members in sorted(groups.items()):
+        for m in members:
+            d = parsed[m.entity_id]
+            for inbound in d.receives_from:
+                senders = groups.get(inbound.sender) or ([by_arn[inbound.sender]] if inbound.sender in by_arn else [])
+                if not senders:
+                    counts["flows_unresolved_sender"] += 1
+                    continue
+                for snd in senders:
+                    flow_key = {"source": SOURCE, "flow_key": f"{snd.arn or snd.entity_id}>{m.arn or m.entity_id}"}
+                    nodes.append({
+                        "entity": {"ref": f"f{len(nodes)}", "entity_type": FLOW, "dimensions": dict(DIMS),
+                                   "name": f"Flow {snd.name or snd.entity_id} > {m.name or m.entity_id}"[:255]},
+                        "node": {**flow_key, "carries": list(inbound.carries),
+                                 "metadata_reason": d.flow_metadata_reason if inbound.metadata else None},
+                    })  # fmt: skip
+                    fk = {"entity_type": FLOW, "key": flow_key}
+                    edge(fk, snd.entity_id, "FLOW_SOURCE__aydlette_vdr")
+                    edge(fk, m.entity_id, "FLOW_TARGET__aydlette_vdr")
+                    counts["declared_flows"] += 1
+
+    # Context the rules need.
+    by_id = {r.entity_id: r for r in resources}
+    ctx: dict[str, Any] = {
+        "function_urls": {r.fields.get("function_arn"): r.fields.get("function_url")
+                          for r in resources if r.entity_type == observe.AWS + "lambda_function_url"},
+        "instance_sgs": defaultdict(list),
+        "stage_api": {e.source: by_id[e.target] for e in edges if e.edge_type == "DEPLOYS_API__aws_core" and e.target in by_id},
+    }  # fmt: skip
+    for e in edges:
+        if e.edge_type == "REFERENCES_SECURITY_GROUP__aws_core" and e.target in by_id:
+            ctx["instance_sgs"][e.source].append(by_id[e.target].configuration or {})
+
+    def observation(found: observe.Found, key: str) -> None:
+        node_key = {"source": SOURCE, "observation_key": key}
+        nodes.append({
+            "entity": {"ref": f"o{len(nodes)}", "entity_type": OBSERVATION, "name": f"inside-out {found.kind} {key}"[:255],
+                       "dimensions": dict(DIMS)},
+            "node": {**node_key, "observer": "inside-out", "kind": found.kind, "path_found": found.path_found,
+                     "observed_at": stamp, "allowlisted": None, "method": found.method, "evidence": found.evidence},
+        })  # fmt: skip
+        k = {"entity_type": OBSERVATION, "key": node_key}
+        edge(k, found.target, "OBSERVES_COMPONENT__aydlette_vdr")
+        if found.source:
+            edge(k, found.source, "OBSERVES_SENDER__aydlette_vdr")
+
+    uncovered: Counter[str] = Counter()
+    for r in resources:
+        found = observe.internet_path(r, ctx)
+        if found is None:
+            if r.entity_id in parsed:
+                uncovered[r.entity_type] += 1
+            continue
+        observation(found, f"{r.arn or r.entity_id}|internet-path")
+        counts["paths_found" if found.path_found else "no_path"] += 1
+    for found in observe.configured_flows(resources, edges):
+        src, dst = by_id.get(found.source or ""), by_id.get(found.target)
+        observation(
+            found,
+            f"{(src.arn if src else found.source) or found.source}>{(dst.arn if dst else found.target) or found.target}|flow",
+        )
+        counts["flows"] += 1
+
+    counts["declared_but_no_rule"] = sum(uncovered.values())
+    title = f"AWS observer ({counts['declarations']} declarations, {counts['paths_found'] + counts['no_path']} paths, {counts['flows']} flows)"
+    doc = {
+        "metadata": {"grift_version": "0"},
+        "_reserved": {},
+        "batches": [
+            {
+                "batch_entity": {
+                    "entity_id": str(uuid.uuid4()),
+                    "entity_type": "batch",
+                    "name": title,
+                    "dimensions": {},
+                },
+                "batch_node": {
+                    "source": BATCH_SOURCE,
+                    "name": title,
+                    "description": "Declarations from AWS tags, inside-out internet-path observations and configured "
+                    "flows, derived from aws_core's nodes (no AWS call).",
+                    "description_json": {
+                        "format": "tap.aydlette_vdr_aws.run-v0",
+                        "data": {**counts, "uncovered_declared_types": dict(uncovered)},
+                    },
+                },
+                "nodes": nodes,
+                "edges": out_edges,
+            }
+        ],
+    }
+    return doc, {**counts, "uncovered_declared_types": dict(uncovered)}
+
+
+OUTSIDE_IN_BATCH_SOURCE = "plugins.aydlette_vdr_aws.collectors.outside_in"
+
+
+def build_outside_in(
+    resources: list[observe.Resource], found: list[observe.Found], now: datetime, *, allowlisted: bool
+) -> dict[str, Any]:
+    """The outside-in run's GRIFT batch: one observation per answered resource, keyed apart from inside-out's."""
+    by_id = {r.entity_id: r for r in resources}
+    stamp = now.isoformat()
+    nodes: list[dict[str, Any]] = []
+    edges: list[dict[str, Any]] = []
+    for f in found:
+        r = by_id.get(f.target)
+        key = {"source": SOURCE, "observation_key": f"{(r.arn if r else None) or f.target}|internet-path|outside-in"}
+        nodes.append({
+            "entity": {"ref": f"o{len(nodes)}", "entity_type": OBSERVATION, "dimensions": dict(DIMS),
+                       "name": f"outside-in internet-path {key['observation_key']}"[:255]},
+            "node": {**key, "observer": "outside-in", "kind": "internet-path", "path_found": f.path_found,
+                     "observed_at": stamp, "allowlisted": allowlisted, "method": f.method, "evidence": f.evidence},
+        })  # fmt: skip
+        edges.append({
+            "entity": {"ref": f"e{len(edges)}", "entity_type": "edge", "name": "OBSERVES_COMPONENT__aydlette_vdr",
+                       "dimensions": dict(DIMS)},
+            "edge": {"from_key": {"entity_type": OBSERVATION, "key": key}, "to_entity_id": f.target,
+                     "edge_type": "OBSERVES_COMPONENT__aydlette_vdr", "properties": {}},
+        })  # fmt: skip
+    title = f"AWS outside-in probe ({sum(f.path_found for f in found)} paths, {sum(not f.path_found for f in found)} without)"
+    return {"metadata": {"grift_version": "0"}, "_reserved": {}, "batches": [{
+        "batch_entity": {"entity_id": str(uuid.uuid4()), "entity_type": "batch", "name": title, "dimensions": {}},
+        "batch_node": {"source": OUTSIDE_IN_BATCH_SOURCE, "name": title,
+                       "description": "One TLS connection and one GET per internet endpoint aws_core knows; "
+                                      f"probe source allowlisted: {allowlisted} (REQ-IRV-11)."},
+        "nodes": nodes, "edges": edges}]}  # fmt: skip

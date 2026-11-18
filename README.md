@@ -1,0 +1,114 @@
+# aydlette-vdr-aws-tap
+
+The AWS adapter for [aydlette-vdr-tap](../aydlette-vdr-tap), which implements the method in
+[Vulnerability Evidence as a Product](https://samaydlette.com/research/vulnerability-evidence.html). The core holds the
+method and is vendor-neutral. This plugin is the prescriptive part for AWS: it says which tags to set, and turns
+aws_core's facts into the core's declarations and observations.
+
+Two collectors. Run both after each aws_core sweep. An observation older than the profile's freshness window (at most a
+day) fails G7.
+
+* `aydlette_vdr_aws:aws_observer`, inside-out. It reads aws_core's nodes on the grid and calls no AWS API, so it needs
+  no credential.
+* `aydlette_vdr_aws:outside_in`, outside-in (REQ-IRV-3). It sends one unauthenticated HTTPS `GET` to each endpoint
+  aws_core knows of, from wherever TAP runs. See [Outside-in](#3-observe-outside-in).
+
+## 1. Declare: the tag schema
+
+Set these in the same Terraform or CloudFormation that creates the resource (`tags.py`).
+
+| Tag | Values | Becomes |
+|---|---|---|
+| `ExposureIntent` | `public-edge`, `public-backed`, `internal` | exposure intent. This or `InternetReachable` is required; with neither, G5 fails |
+| `InternetReachable` | `true`, `false` | exposure intent when `ExposureIntent` is absent (below) |
+| `ExposureRationale` | one sentence | its rationale (REQ-IRV-1) |
+| `DataSensitivity` | `public`, `internal`, `pii`, `cui`, `pii+cui` | data class. Required: missing fails G5 |
+| `MissionCritical` | `true`, `false` | Mission Critical |
+| `AgencyScope` | `single`, `multi` | agency scope; missing is read as multi |
+| `DataClassifiedBy` | a role | who classified the data; missing is published as not recorded |
+| `CriticalityJudgedBy` | a role | who judged mission criticality |
+| `Component` | an inventory or template id | one declaration shared by every resource with the same value (REQ-IRV-7) |
+| `ReceivesFrom` | space-separated `sender:flags` | the declared flows into this component and what each carries (REQ-IRV-8, REQ-PAI-5) |
+| `FlowMetadataReason` | one sentence | why this component's `metadata` flows carry no data flags |
+
+`ReceivesFrom` names each sender by its `Component` value, or by its ARN, followed by the data flags the flow carries
+(joined with `+`) or by `metadata`. For example, `ReceivesFrom = "site-cdn:public api-gw:pii+cui nightly-rule:metadata"`.
+Entries are separated by spaces because AWS tag values allow no commas or semicolons. A sender with no flags, or a
+`metadata` flow without `FlowMetadataReason`, fails G5, because every declared flow must state what it carries. A
+declared public flow is what makes a public-backed component consistent when no observer finds a direct path to it.
+
+`InternetReachable` is an intent tag: whether the resource is meant to take internet traffic. The observers check it like
+any declaration. When `ExposureIntent` is absent, `false` reads as `internal`. `true` does not say which public intent is
+meant, so the type decides. A front door (CloudFront, an API Gateway API, stage or custom domain, a load balancer, a
+Cognito user pool, a Lambda function URL) is `public-edge`. Anything else is `public-backed`, reached through a front
+door. The declaration's note records that. Set `ExposureIntent` to override the type's answer. When both are set and
+disagree on internal versus public, the declaration has no intent and fails G5. `MissionCriticality=high` is read as Mission Critical only when `MissionCritical` is
+absent, and the declaration's note says so. A value outside the vocabulary is dropped and reported, never coerced.
+
+Resources sharing a `Component` that disagree on intent or data class get no intent or data (G5) and a note naming the
+disagreement.
+
+## 2. Observe: inside-out rules
+
+Each rule answers whether a request from the internet can reach a resource directly (`observe.py`). A type no rule
+covers gets no answer, so it shows as G7 rather than as a guess.
+
+| Resource | Path when | Rule |
+|---|---|---|
+| any resource | its resource policy allows any principal without a condition | public-resource-policy |
+| CloudFront distribution | enabled | cloudfront-enabled |
+| API Gateway HTTP API | the default execute-api endpoint is not disabled | apigw-execute-api-endpoint |
+| API Gateway REST API | the endpoint type is not PRIVATE | apigw-rest-endpoint-type |
+| API Gateway stage | its API's answer | apigw-stage-of-api |
+| Lambda function URL | it exists | lambda-function-url |
+| Lambda function | it has a function URL | lambda-url-or-invoker |
+| Cognito user pool | always (its auth endpoints are public) | cognito-public-endpoints |
+| ALB / ELB | scheme internet-facing | lb-scheme |
+| EC2 instance | public IP and a security group open to 0.0.0.0/0 or ::/0 | ec2-public-ip-open-sg |
+| S3 bucket | block public access off and a public policy | s3-public-policy |
+| DynamoDB, KMS, Secrets Manager, SQS, SNS, IAM, EventBridge, and other API-only types | never, unless the resource policy is public | aws-api-only |
+
+Configured flows: each CloudFront origin to its S3 bucket or API Gateway API, and each `INVOKES_LAMBDA` edge.
+
+## 3. Observe: outside-in
+
+`outside_in.py` sends one TLS `GET` to each hostname, with SNI set so a result behind a shared edge is attributed to its
+hostname (REQ-IRV-11). It does not verify certificates, reads at most 512 bytes and sends no credentials.
+
+| Resource | Hostnames probed |
+|---|---|
+| CloudFront distribution | its domain name and every alias |
+| API Gateway API, and each stage | the execute-api endpoint |
+| Lambda function URL, and its function | the URL's host |
+| Cognito user pool with a domain | `<domain>.auth.<region>.amazoncognito.com/login` |
+| ALB / ELB | its DNS name |
+| S3 bucket | `s3.amazonaws.com/<bucket>/`, then the region S3 names in its redirect |
+
+Any HTTP answer is a path. Three answers are no path: S3's `AccessDenied`, execute-api's 403 `Forbidden` (a disabled
+default endpoint), and a name that does not resolve or a refused connection. Anything else (a timeout, an unreachable
+network, an unfollowed redirect) is no answer. The component stays unobserved and G7 shows it. A broken network never
+lowers a rating. Set `AYDLETTE_VDR_PROBE_ALLOWLISTED=true` when the probe's address is allowlisted by the system it
+probes, so its "path" results are flagged (REQ-IRV-11).
+
+Not covered here: flow telemetry such as VPC Flow Logs, and Network Access Analyzer findings, which aws_core stores only as raw JSON today.
+
+Known gap: the collector only adds and updates nodes. When a tag or resource is removed, its declaration, flow or
+observation stays on the grid until it is retired. Observations go stale and fail G7, but declarations and flows do not.
+
+## Layout
+
+* `tags.py`, `observe.py`: pure, no Django; `tests/test_rules.py` runs them with
+  `uv run --no-project --python 3.14 --with pytest python -m pytest tap_plugin/aydlette_vdr_aws/tests/`.
+* `build.py`: the GRIFT documents, pure.
+* `outside_in.py`: targets, the probe and its verdicts, pure (the probe is injectable for tests).
+* `collectors/aws_observer/`, `collectors/outside_in/`: read aws_core nodes, write one GRIFT batch each through `submit_grift`.
+
+## How this was made
+
+Code and tests written with Claude Code (Claude Opus 5.5); method, design decisions and review by Sam Aydlette.
+
+## License
+
+Code: [Apache-2.0](LICENSE). Documentation, including the method's tables restated here:
+[CC BY 4.0](LICENSES/CC-BY-4.0.txt). Use it freely, with attribution to Sam Aydlette,
+[Vulnerability Evidence as a Product](https://samaydlette.com/research/vulnerability-evidence.html). See [NOTICE](NOTICE).

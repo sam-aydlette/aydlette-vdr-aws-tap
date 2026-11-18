@@ -1,0 +1,104 @@
+"""The outside-in observer's targets and verdicts, with a fake prober: no network."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from tap_plugin.aydlette_vdr_aws import build, outside_in
+from tap_plugin.aydlette_vdr_aws.observe import AWS, Edge, Resource
+from tap_plugin.aydlette_vdr_aws.outside_in import Reply, Target
+
+
+def R(t, eid, arn=None, fields=None, cfg=None):  # noqa: N802
+    return Resource(eid, AWS + t, eid, arn or f"arn:aws:x:us-east-2:1:{eid}", fields or {}, cfg or {}, None)
+
+
+SITE = [
+    R("cloudfront_distribution", "cdn", fields={"domain_name": "d1.cloudfront.net"},
+      cfg={"Aliases": {"Items": ["example.com", "www.example.com"]}}),
+    R("apigateway_http_api", "api", fields={"api_endpoint": "https://abc.execute-api.us-east-2.amazonaws.com"}),
+    R("apigateway_stage", "stage"),
+    R("cognito_user_pool", "pool", arn="arn:aws:cognito-idp:us-east-2:1:userpool/p", fields={"domain": "login-x"}),
+    R("s3_bucket", "bucket", fields={"name": "site-bucket"}),
+    R("lambda_function_url", "url", fields={"function_url": "https://xyz.lambda-url.us-east-2.on.aws/", "function_arn": "fn-arn"}),
+    R("lambda", "fn", fields={"function_arn": "fn-arn"}),
+    R("dynamodb_table", "table"),
+]  # fmt: skip
+EDGES = [Edge("DEPLOYS_API__aws_core", "stage", "api")]
+
+
+def test_targets_cover_every_endpoint_by_hostname():
+    got = {(t.entity_id, t.host, t.path, t.kind) for t in outside_in.targets(SITE, EDGES)}
+    assert got == {
+        ("cdn", "d1.cloudfront.net", "/", "https"),
+        ("cdn", "example.com", "/", "https"),
+        ("cdn", "www.example.com", "/", "https"),
+        ("api", "abc.execute-api.us-east-2.amazonaws.com", "/", "execute-api"),
+        ("stage", "abc.execute-api.us-east-2.amazonaws.com", "/", "execute-api"),
+        ("pool", "login-x.auth.us-east-2.amazoncognito.com", "/login", "https"),
+        ("bucket", "s3.amazonaws.com", "/site-bucket/", "s3"),
+        ("url", "xyz.lambda-url.us-east-2.on.aws", "/", "https"),
+        ("fn", "xyz.lambda-url.us-east-2.on.aws", "/", "https"),
+    }
+
+
+def test_verdicts():
+    https, s3, api = Target("x", "h"), Target("x", "h", kind="s3"), Target("x", "h", kind="execute-api")
+    assert outside_in.verdict(https, Reply(status=403)) is True  # any reply is a path
+    assert outside_in.verdict(https, Reply(status=200)) is True
+    assert outside_in.verdict(s3, Reply(status=403, body=b"<Code>AccessDenied</Code>")) is False
+    assert outside_in.verdict(s3, Reply(status=200, body=b"<ListBucketResult>")) is True
+    assert outside_in.verdict(api, Reply(status=403, body=b'{"message":"Forbidden"}')) is False
+    assert outside_in.verdict(api, Reply(status=403, body=b'{"message":"Missing Authentication Token"}')) is True
+    assert outside_in.verdict(https, Reply(error="nxdomain")) is False
+    assert outside_in.verdict(https, Reply(error="refused")) is False
+    for err in ("timeout", "unreachable", "tls", "other"):
+        assert outside_in.verdict(https, Reply(error=err)) is None  # a failed probe never says "no path"
+
+
+def fake(replies):
+    return lambda t: replies.get(t.host, Reply(status=200))
+
+
+def test_any_hostname_answering_is_a_path_and_failures_stay_unanswered():
+    replies = {
+        "d1.cloudfront.net": Reply(error="timeout"),
+        "s3.amazonaws.com": Reply(status=301, headers=(("x-amz-bucket-region", "us-east-2"),)),
+        "s3.us-east-2.amazonaws.com": Reply(status=403, body=b"AccessDenied"),
+        "login-x.auth.us-east-2.amazoncognito.com": Reply(error="timeout"),
+    }
+    found, unanswered = outside_in.observe_all(SITE, EDGES, prober=fake(replies))
+    by = {f.target: f for f in found}
+    assert by["cdn"].path_found and "https://example.com/ -> HTTP 200" in by["cdn"].evidence
+    assert by["bucket"].path_found is False
+    assert by["stage"].path_found and by["api"].path_found
+    assert [u.split(":")[0] for u in unanswered] == ["pool"]
+    assert "table" not in by
+
+
+def test_outside_in_batch_is_keyed_apart_from_inside_out_and_records_allowlisting():
+    found, _ = outside_in.observe_all(SITE, EDGES, prober=fake({}))
+    doc = build.build_outside_in(SITE, found, datetime(2026, 11, 18, tzinfo=UTC), allowlisted=False)
+    nodes = doc["batches"][0]["nodes"]
+    assert all(n["node"]["observer"] == "outside-in" and n["node"]["allowlisted"] is False for n in nodes)
+    assert all(n["node"]["observation_key"].endswith("|internet-path|outside-in") for n in nodes)
+    assert len(doc["batches"][0]["edges"]) == len(nodes)
+
+
+def test_allowlisted_comes_from_the_environment(monkeypatch):
+    monkeypatch.delenv(outside_in.ALLOWLISTED_ENV, raising=False)
+    assert outside_in.allowlisted() is False
+    monkeypatch.setenv(outside_in.ALLOWLISTED_ENV, "true")
+    assert outside_in.allowlisted() is True
+
+
+def test_an_s3_redirect_is_followed_once_and_never_read_as_a_path():
+    s3 = Target("x", "h", kind="s3")
+    assert outside_in.verdict(s3, Reply(status=301)) is None
+    bucket = [R("s3_bucket", "bucket", fields={"name": "b"})]
+    found, unanswered = outside_in.observe_all(bucket, [], prober=fake({"s3.amazonaws.com": Reply(status=301)}))
+    assert found == [] and len(unanswered) == 1  # no region header: no answer, so G7, never "path"
+    found, _ = outside_in.observe_all(bucket, [], prober=fake({
+        "s3.amazonaws.com": Reply(status=301, headers=(("x-amz-bucket-region", "us-east-2"),)),
+        "s3.us-east-2.amazonaws.com": Reply(status=403, body=b"<Code>AccessDenied</Code>")}))  # fmt: skip
+    assert found[0].path_found is False and "s3.us-east-2.amazonaws.com/b/ -> HTTP 403" in found[0].evidence
