@@ -1,0 +1,111 @@
+"""AWS coverage: which resources carry the method's tags, which the observers can see, and which AWS sources are on.
+Pure: resources and counts in, rows out.
+
+aydlette_vdr's `aydlette-coverage` Search grades the method's prerequisites on what the grid shows it. This module adds
+what only the AWS side knows:
+
+* **Tags by resource type.** For each aws_core type: how many resources there are, how many an observer rule covers
+  (only those reach the method's inventory), how many carry declaring tags, and how many carry each tag. A tag the method
+  reads but no resource carries is a gap the core Search cannot see, because the adapter fills a default: a missing
+  `AgencyScope` is declared multi-agency, for instance.
+* **AWS sources.** Whether each AWS service that can feed the method is on in the account (aws_core holds a node for it)
+  and whether this adapter reads it yet. A service being on is a prerequisite; reading it is this adapter's work.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from . import tags
+from .observe import AWS, Resource
+
+#: Tag -> the method field it fills. Alternatives the parser also reads are listed with `|`.
+TAG_KEYS: dict[str, str] = {
+    "ExposureIntent|InternetReachable": "exposure_intent",
+    "DataSensitivity": "data",
+    "MissionCritical|MissionCriticality": "mission_critical",
+    "AgencyScope": "agency_scope",
+    "DataClassifiedBy": "classified_by",
+    "CriticalityJudgedBy": "criticality_judged_by",
+    "Component": "component (shared declaration)",
+    "ReceivesFrom": "declared flows",
+}
+
+
+@dataclass(frozen=True)
+class Source:
+    key: str
+    name: str
+    types: tuple[str, ...]  # aws_core entity types (without the aws_core__aws_ prefix) whose nodes mean it is on
+    gives: str  # what it gives the method
+    read: bool  # whether this adapter reads it yet
+
+
+SOURCES: tuple[Source, ...] = (
+    Source("config_recorder", "AWS Config recorder", ("config_recorder",),
+           "A complete resource inventory to check this one against; required-tags rules and managed conformance "
+           "packs run on it.", False),
+    Source("conformance_packs", "AWS Config conformance packs", ("config_conformance_pack",),
+           "Compliance findings with AWS-maintained control mappings (managed packs: NIST 800-53 Rev 5 and others).",
+           False),
+    Source("access_analyzer", "IAM Access Analyzer", ("access_analyzer",),
+           "An AWS-computed public verdict on resource policies: a second inside-out observer.", False),
+    Source("security_hub", "Security Hub", ("securityhub_hub", "securityhub_hub_v2"),
+           "One finding stream; resource criticality as a review signal for MissionCritical, never a declaration.",
+           False),
+    Source("guardduty", "GuardDuty", ("guardduty_detector",),
+           "Threat findings: exploitation observed, which makes a finding LEV.", False),
+    Source("inspector", "Amazon Inspector", (),
+           "CVE findings for Lambda, ECR and EC2 with EPSS and exploit availability: the advisory feed's source. "
+           "aws_core does not model Inspector findings yet.", False),
+    Source("flow_logs", "VPC Flow Logs", ("ec2_flow_log",),
+           "Observed flows: a telemetry observer (REQ-IRV-8).", False),
+    Source("network_access_analyzer", "Network Access Analyzer", ("ec2_network_insights_access_scope_analysis",),
+           "Every path from the internet into a VPC: an inside-out observer for VPC resources.", False),
+    Source("tag_policies", "Organizations tag policies", ("organizations_policy",),
+           "Enforced tag values, so a typo cannot reach a declaration. (Any Organizations policy counts as a node.)",
+           False),
+)  # fmt: skip
+
+
+def _has(tagset: dict[str, str] | None, keys: str, prefix: str) -> bool:
+    return bool(tagset) and any(tags._get(tagset or {}, k, prefix) for k in keys.split("|"))
+
+
+def tag_rows(resources: Iterable[Resource], observed: set[str], prefix: str = "") -> list[dict[str, Any]]:
+    """One row per resource type that an observer covers or a resource of which carries declaring tags."""
+    by_type: dict[str, list[Resource]] = defaultdict(list)
+    for r in resources:
+        by_type[r.entity_type].append(r)
+    rows = []
+    for etype, rs in sorted(by_type.items()):
+        seen = [r for r in rs if r.entity_id in observed]
+        declaring = [r for r in rs if tags.declares(r.tags, prefix)]
+        declared_ids = {r.entity_id for r in declaring}
+        if not seen and not declaring:
+            continue
+        problems = sorted({f"{r.name}: {p}" for r in declaring for p in tags.parse(r.tags, prefix, etype).problems})
+        rows.append({
+            "entity_type": etype.removeprefix(AWS),
+            "resources": len(rs),
+            "observed": len(seen),
+            "declaring": len(declaring),
+            "tags": {k: sum(1 for r in rs if _has(r.tags, k, prefix)) for k in TAG_KEYS},
+            "undeclared": sorted(r.name or r.entity_id for r in seen if r.entity_id not in declared_ids),
+            "unobserved_but_declared": sorted(r.name or r.entity_id for r in declaring if r.entity_id not in observed),
+            "problems": problems,
+        })  # fmt: skip
+    return rows
+
+
+def source_rows(counts: Mapping[str, int]) -> list[dict[str, Any]]:
+    """Each AWS source: on (aws_core holds a node for it), the node count, and whether this adapter reads it."""
+    return [
+        {"source": s.key, "name": s.name, "on": any(counts.get(t, 0) for t in s.types) if s.types else None,
+         "nodes": sum(counts.get(t, 0) for t in s.types), "modeled_by_aws_core": bool(s.types),
+         "read_by_adapter": s.read, "gives": s.gives}
+        for s in SOURCES
+    ]  # fmt: skip

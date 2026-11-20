@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+
 from tap_plugin.aydlette_vdr_aws import build
 from tap_plugin.aydlette_vdr_aws.observe import AWS, Edge, Resource
 
@@ -34,12 +36,14 @@ def site():
     return [cdn, bucket, untagged]
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-tags-6")
 def test_only_tagged_resources_are_declared():
     doc, counts = build.build_document(site(), [], NOW)
     keys = sorted(n["node"]["declaration_key"] for n in nodes_of(doc, build.DECLARATION))
     assert keys == ["arn:bucket", "site-cdn"] and counts["declarations"] == 2
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-tags-7")
 def test_resources_sharing_a_component_get_one_declaration():
     a = R("lambda", "a", tg={**TAGS, "Component": "api"})
     b = R("apigateway_http_api", "b", tg={**TAGS, "Component": "api"})
@@ -49,6 +53,7 @@ def test_resources_sharing_a_component_get_one_declaration():
     assert sorted(e["to_entity_id"] for e in edges_of(doc, "DECLARES_COMPONENT__aydlette_vdr")) == ["a", "b"]
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-tags-8")
 def test_a_component_whose_resources_disagree_declares_nothing_and_says_why():
     a = R("lambda", "a", tg={**TAGS, "Component": "api"})
     b = R("lambda", "b", tg={**TAGS, "Component": "api", "ExposureIntent": "public-backed"})
@@ -57,6 +62,7 @@ def test_a_component_whose_resources_disagree_declares_nothing_and_says_why():
     assert "disagree on exposure_intent" in decl["node"]["note"]
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-flows-4")
 def test_receives_from_becomes_a_declared_flow_between_the_two_resources():
     doc, counts = build.build_document(site(), [], NOW)
     (flow,) = nodes_of(doc, build.FLOW)
@@ -66,6 +72,7 @@ def test_receives_from_becomes_a_declared_flow_between_the_two_resources():
     assert counts["declared_flows"] == 1
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-flows-5")
 def test_an_unknown_sender_is_counted_not_invented():
     bucket = R(
         "s3_bucket", "bucket", tg={**TAGS, "ReceivesFrom": "nobody:public"}, fields={"public_access_blocked": True}
@@ -74,6 +81,7 @@ def test_an_unknown_sender_is_counted_not_invented():
     assert nodes_of(doc, build.FLOW) == [] and counts["flows_unresolved_sender"] == 1
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-batch-1")
 def test_observations_cover_paths_and_configured_flows():
     doc, counts = build.build_document(site(), [], NOW)
     obs = {n["node"]["observation_key"]: n["node"] for n in nodes_of(doc, build.OBSERVATION)}
@@ -85,6 +93,7 @@ def test_observations_cover_paths_and_configured_flows():
     assert counts["flows"] == 1
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-batch-2")
 def test_identities_are_stable_across_runs():
     """A rerun must update the same nodes, not add new ones."""
 
@@ -99,6 +108,7 @@ def test_identities_are_stable_across_runs():
     assert obs_keys[0] == obs_keys[1]
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-batch-3")
 def test_every_edge_starts_at_a_node_in_the_batch():
     doc, _ = build.build_document(site(), [Edge("INVOKES_LAMBDA__aws_core", "bucket", "table")], NOW)
     batch = doc["batches"][0]

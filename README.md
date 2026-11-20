@@ -95,13 +95,30 @@ Not covered here: flow telemetry such as VPC Flow Logs, and Network Access Analy
 Known gap: the collector only adds and updates nodes. When a tag or resource is removed, its declaration, flow or
 observation stays on the grid until it is retired. Observations go stale and fail G7, but declarations and flows do not.
 
+## 4. Coverage
+
+The Search `aydlette-aws-coverage` adds what only the AWS side knows to aydlette_vdr's `aydlette-coverage`:
+
+* **Tags by resource type.** For each aws_core type: resources, how many an observer rule covers, how many carry
+  declaring tags, and how many carry each tag in the schema. A tag the adapter defaults shows here, though not in the
+  core Search. A missing `AgencyScope`, for example, is declared multi-agency.
+* **AWS sources.** For IAM Access Analyzer, Config (recorder and conformance packs), Security Hub, GuardDuty, Inspector,
+  VPC Flow Logs, Network Access Analyzer and Organizations tag policies: whether each is on in the account (aws_core holds
+  a node for it), and whether this adapter reads it yet. None is read in v0.1. aws_core does not model Inspector findings
+  yet.
+
 ## Layout
 
 * `tags.py`, `observe.py`: pure, no Django; `tests/test_rules.py` runs them with
   `uv run --no-project --python 3.14 --with pytest python -m pytest tap_plugin/aydlette_vdr_aws/tests/`.
 * `build.py`: the GRIFT documents, pure.
 * `outside_in.py`: targets, the probe and its verdicts, pure (the probe is injectable for tests).
+* `coverage.py`: tags by resource type and the AWS sources, pure; `searches/aws_coverage.py` runs it on the grid.
 * `collectors/aws_observer/`, `collectors/outside_in/`: read aws_core nodes, write one GRIFT batch each through `submit_grift`.
+
+## Specification and contributing
+
+[`specs/spec-aydlette-vdr-aws-v0.md`](specs/spec-aydlette-vdr-aws-v0.md) maps every requirement to the code and the test that proves it. [`CONTRIBUTING.md`](CONTRIBUTING.md) defines when a change, a release and the method are done.
 
 ## How this was made
 

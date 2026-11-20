@@ -6,9 +6,15 @@ name = "Aydlette VDR AWS"
 description = "The AWS adapter for the vulnerability-evidence method: declarations from resource tags and inside-out reachability and flow observations, derived from aws_core's nodes."
 
 depends_on = [
-    { slug = "aydlette_vdr", note = "vocabulary dependency: writes its declaration and observation nodes and their edges." },
+    { slug = "aydlette_vdr", note = "vocabulary dependency: writes its declaration and observation nodes and their edges. Import dependency: the coverage Search reads observations through aydlette_vdr's reconciliation loader." },
     { slug = "aws_core", note = "input: reads aws_core's resource nodes, tags, configuration and INVOKES_LAMBDA / REFERENCES_SECURITY_GROUP edges." },
 ]
+
+[grift]
+searches = "grift/searches.grift.json"
+
+[searches]
+aydlette-aws-coverage = "tap_plugin.aydlette_vdr_aws.searches.aws_coverage.aydlette_aws_coverage"
 
 [fips]
 status = "compatible"

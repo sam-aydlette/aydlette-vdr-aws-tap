@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from datetime import UTC, datetime
 
 from tap_plugin.aydlette_vdr_aws import build, outside_in
@@ -27,6 +29,7 @@ SITE = [
 EDGES = [Edge("DEPLOYS_API__aws_core", "stage", "api")]
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-outside-in-1")
 def test_targets_cover_every_endpoint_by_hostname():
     got = {(t.entity_id, t.host, t.path, t.kind) for t in outside_in.targets(SITE, EDGES)}
     assert got == {
@@ -42,6 +45,7 @@ def test_targets_cover_every_endpoint_by_hostname():
     }
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-outside-in-2")
 def test_verdicts():
     https, s3, api = Target("x", "h"), Target("x", "h", kind="s3"), Target("x", "h", kind="execute-api")
     assert outside_in.verdict(https, Reply(status=403)) is True  # any reply is a path
@@ -60,6 +64,7 @@ def fake(replies):
     return lambda t: replies.get(t.host, Reply(status=200))
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-outside-in-3")
 def test_any_hostname_answering_is_a_path_and_failures_stay_unanswered():
     replies = {
         "d1.cloudfront.net": Reply(error="timeout"),
@@ -76,6 +81,7 @@ def test_any_hostname_answering_is_a_path_and_failures_stay_unanswered():
     assert "table" not in by
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-outside-in-4")
 def test_outside_in_batch_is_keyed_apart_from_inside_out_and_records_allowlisting():
     found, _ = outside_in.observe_all(SITE, EDGES, prober=fake({}))
     doc = build.build_outside_in(SITE, found, datetime(2026, 11, 18, tzinfo=UTC), allowlisted=False)
@@ -85,6 +91,7 @@ def test_outside_in_batch_is_keyed_apart_from_inside_out_and_records_allowlistin
     assert len(doc["batches"][0]["edges"]) == len(nodes)
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-outside-in-4")
 def test_allowlisted_comes_from_the_environment(monkeypatch):
     monkeypatch.delenv(outside_in.ALLOWLISTED_ENV, raising=False)
     assert outside_in.allowlisted() is False
@@ -92,6 +99,7 @@ def test_allowlisted_comes_from_the_environment(monkeypatch):
     assert outside_in.allowlisted() is True
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-outside-in-5")
 def test_an_s3_redirect_is_followed_once_and_never_read_as_a_path():
     s3 = Target("x", "h", kind="s3")
     assert outside_in.verdict(s3, Reply(status=301)) is None

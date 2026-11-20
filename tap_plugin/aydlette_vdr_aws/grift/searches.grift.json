@@ -1,0 +1,47 @@
+{
+ "metadata": {
+  "grift_version": "0"
+ },
+ "_reserved": {},
+ "batches": [
+  {
+   "batch_entity": {
+    "entity_id": "bb26c971-b070-5c23-9f55-7551fa44ff31",
+    "entity_type": "batch",
+    "name": "Aydlette VDR AWS Searches v0.1.0",
+    "dimensions": {}
+   },
+   "batch_node": {
+    "source": "plugins.aydlette_vdr_aws.grift.searches",
+    "name": "Aydlette VDR AWS Searches v0.1.0",
+    "description": "The AWS coverage Search."
+   },
+   "nodes": [
+    {
+     "entity": {
+      "entity_id": "34eed2f9-6c40-5cef-9166-5d981e22524c",
+      "entity_type": "search",
+      "name": "Aydlette VDR AWS: coverage",
+      "dimensions": {}
+     },
+     "node": {
+      "name": "Aydlette VDR AWS: coverage",
+      "description": "Per aws_core resource type: resources, how many an observer covers, how many carry the method's tags and each tag; and which AWS sources that can feed the method are on in the account.",
+      "search_type": "module",
+      "root": "node",
+      "definition": {
+       "runner_key": "tap_plugin.aydlette_vdr_aws.searches.aws_coverage:aydlette-aws-coverage"
+      },
+      "input_schema": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [],
+       "properties": {}
+      }
+     }
+    }
+   ],
+   "edges": []
+  }
+ ]
+}

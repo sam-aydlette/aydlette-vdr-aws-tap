@@ -1,0 +1,237 @@
+# Aydlette VDR AWS Plugin Specification
+
+**`aydlette_vdr_aws` is the AWS adapter for `aydlette_vdr`. It turns aws_core's facts into the method's inputs: declarations from resource tags, inside-out observations from rules over configuration, outside-in observations from a probe, and declared and observed flows. The method itself, and the paper requirements this adapter serves, are specified in aydlette-vdr-tap's `specs/spec-aydlette-vdr-v0.md`.**
+
+## Plugin Identity
+
+| Row | Value |
+| --- | --- |
+| Slug | `aydlette_vdr_aws` |
+| Display name | `Aydlette VDR AWS` |
+| Kind | Adapter. It reads `aws_core` nodes and edges and writes `aydlette_vdr` declarations, observations and flows. |
+| Repository | `aydlette-vdr-aws-tap` (Apache-2.0 code, CC BY 4.0 docs) |
+
+## Philosophy
+
+The method is vendor-neutral; an adapter is where a platform's facts become its inputs. Declarations live where AWS teams already manage resources, as tags in infrastructure code. Observations come from aws_core's sweep, never from the adapter calling AWS. Every rule names what it read, and a rule that cannot answer says nothing: the gap shows as G7 rather than as a guess.
+
+**Provenance markers.**
+- *Documented:* the paper's Appendix A, as quoted in the core spec.
+- *Observed:* samaydlette.com's AWS account through aws_core 0.8.2, in the r20x TAP session (2026-11-18 and 2026-11-19).
+- *Designed:* the tag schema, the rules and the probe.
+
+## Goals
+
+| # | Name | Description |
+| --- | --- | --- |
+| 1 | Declarations Where Teams Work | A resource declares its exposure and classification as tags in the code that creates it. |
+| 2 | No Guesses | A rule that cannot answer emits nothing; a failed probe is never read as no path. |
+| 3 | Read, Do Not Call | The adapter reads aws_core's grid; the only network call it makes is the outside-in probe. |
+| 4 | Show The Gaps | Coverage shows which resources lack tags and which AWS sources are off or unread. |
+
+## Reading This Spec
+
+Statuses follow the core spec: an acceptance criterion is `Implemented` only when a test cites it with `@pytest.mark.spec`, `In Development` is built but untested, `Backlog` is not built.
+
+## Requirements
+
+| RID | Name | Status | Notes |
+| --- | --- | :---: | --- |
+| req-aydlette-vdr-aws-tags | [Declarations From Tags](#declarations-from-tags) | In Development | ExposureIntent (or InternetReachable), DataSensitivity, MissionCritical, AgencyScope and the deciders, as tags; bad values dropped and reported. |
+| req-aydlette-vdr-aws-inside-out | [Inside-Out Rules](#inside-out-rules) | In Development | One rule per resource type over aws_core's facts; a rule that cannot answer emits nothing, never a guess. |
+| req-aydlette-vdr-aws-flows | [Flows](#flows) | In Development | Configured flows (CloudFront origins, INVOKES_LAMBDA) are observed; ReceivesFrom tags declare flows and what they carry. |
+| req-aydlette-vdr-aws-outside-in | [Outside-In Probe](#outside-in-probe) | Implemented | One TLS connection and one GET per internet endpoint, attributed by hostname; a failed probe is never read as no path. |
+| req-aydlette-vdr-aws-batch | [GRIFT Batches](#grift-batches) | Implemented | Stable identities across runs, every edge anchored in its batch, observations stamped with time and observer. |
+| req-aydlette-vdr-aws-coverage | [AWS Coverage](#aws-coverage) | Implemented | `aydlette-aws-coverage`: tags by resource type, and which AWS sources are on and read. |
+| req-aydlette-vdr-aws-findings | [AWS Finding Sources](#aws-finding-sources) | Backlog | Inspector, Security Hub resource criticality and GuardDuty as inputs; waiting on aws_core and account enablement. |
+
+### Declarations From Tags
+----
+RID: `req-aydlette-vdr-aws-tags`
+
+Status: `In Development`
+
+A resource declares itself with tags set in the same Terraform or CloudFormation that creates it. `ExposureIntent` names the intent; when it is absent, `InternetReachable` (the intent tag samaydlette.com already uses) is read instead: `false` is internal, and `true` is public-edge for a type that is itself an internet front door and public-backed otherwise. When the two disagree the declaration has no intent and fails G5. A value outside the vocabulary is dropped and reported, never coerced. Resources sharing a `Component` tag share one declaration (the template identifier of REQ-IRV-7); if they disagree, the declaration declares nothing and says why.
+
+#### From the paper
+
+- **REQ-IRV-1**: Every inventory component MUST declare exposure_intent as public-edge, public-backed or internal, with a one-sentence rationale. There is no default.
+- **REQ-IRV-7**: A resource created from a template MUST carry the template’s identifier and MUST inherit its exposure intent, classification and flows. A resource with neither a template identifier nor an exact match MUST be unresolved.
+- **REQ-PAI-3**: Every component MUST declare its data classification (public, internal, or one or both of PII and CUI), MAY carry the Mission Critical flag, and SHOULD declare its agency scope. A missing data classification MUST fail G5. A missing scope MUST be treated as multi-agency. Each declaration MUST name who classified its data and who judged its criticality. A missing name MUST be published as not recorded.
+
+#### Implementation
+
+`tags.py` (pure); `build.py` (`build_document`, the declarations).
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-aydlette-vdr-aws-tags-1 | The full tag set parses | Implemented | REQ-IRV-1:  | `test_full_tag_set_parses` |
+| req-aydlette-vdr-aws-tags-2 | InternetReachable is intent when ExposureIntent is absent | Implemented | REQ-IRV-1:  | `test_internet_reachable_is_read_as_intent_when_exposure_intent_is_absent` |
+| req-aydlette-vdr-aws-tags-3 | InternetReachable=true takes its kind from the type | Implemented | REQ-IRV-1:  | `test_internet_reachable_true_takes_its_kind_of_public_from_the_type` |
+| req-aydlette-vdr-aws-tags-4 | ExposureIntent wins; a contradiction is reported | Implemented | REQ-IRV-1:  | `test_exposure_intent_wins_and_a_contradiction_is_reported` |
+| req-aydlette-vdr-aws-tags-5 | Bad values are dropped and reported | Implemented | REQ-PAI-3:  | `test_bad_values_are_dropped_and_reported` |
+| req-aydlette-vdr-aws-tags-6 | Only tagged resources are declared | Implemented | REQ-IRV-1:  | `test_only_tagged_resources_are_declared` |
+| req-aydlette-vdr-aws-tags-7 | A Component tag shares one declaration | Implemented | REQ-IRV-7:  | `test_resources_sharing_a_component_get_one_declaration` |
+| req-aydlette-vdr-aws-tags-8 | A disagreeing Component declares nothing | Implemented | REQ-IRV-7:  | `test_a_component_whose_resources_disagree_declares_nothing_and_says_why` |
+| req-aydlette-vdr-aws-tags-9 | Removed tags retire their declarations | Backlog | When a tag or resource is removed, its declaration and flows leave the grid. | Known gap: the collector only adds and updates. |
+
+### Inside-Out Rules
+----
+RID: `req-aydlette-vdr-aws-inside-out`
+
+Status: `In Development`
+
+Each rule answers one question for one type: can a request from the internet reach this resource directly? It reads aws_core's fields and configuration and names its rule and the facts it read. A type no rule covers gets no answer, so the component stays unobserved and G7 shows it.
+
+#### From the paper
+
+- **REQ-IRV-3** (beyond CR26): Inside-out collection MUST run against live state with read-only credentials on every deploy, before publication, and on a governed schedule between deploys of at least once a day. Outside-in probing MUST run at least once a day and never less often than the rules require machine-based verification. Neither MAY weaken a resource.
+
+#### Implementation
+
+`observe.py` (`internet_path`, pure); `collectors/aws_observer/`.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-aydlette-vdr-aws-inside-out-1 | CloudFront enabled is a path | Implemented |  | `test_cloudfront_enabled_is_a_path` |
+| req-aydlette-vdr-aws-inside-out-2 | A disabled execute-api endpoint is no path | Implemented |  | `test_http_api_with_execute_endpoint_disabled_has_no_path` |
+| req-aydlette-vdr-aws-inside-out-3 | Lambda: a function URL is a path | Implemented |  | `test_lambda_without_url_has_no_path_with_url_has_one` |
+| req-aydlette-vdr-aws-inside-out-4 | S3: block public access and a public policy | Implemented |  | `test_s3_block_public_access_and_public_policy` |
+| req-aydlette-vdr-aws-inside-out-5 | A conditioned or service-principal policy is not public | Implemented |  | `test_conditioned_or_service_principal_policy_is_not_public` |
+| req-aydlette-vdr-aws-inside-out-6 | EC2 needs a public IP and an open security group | Implemented |  | `test_ec2_needs_public_ip_and_open_sg` |
+| req-aydlette-vdr-aws-inside-out-7 | An unknown type gets no answer | Implemented | REQ-IRV-3:  | `test_unknown_type_gets_no_answer` |
+| req-aydlette-vdr-aws-inside-out-8 | API-only types have no path | Implemented |  | `test_api_only_types_have_no_path` |
+| req-aydlette-vdr-aws-inside-out-9 | A stage takes its API's answer | Implemented |  | `test_stage_takes_its_apis_answer` |
+| req-aydlette-vdr-aws-inside-out-10 | IAM Access Analyzer as a second observer | Backlog | Access Analyzer's external-access findings (`is_public`) become inside-out observations of resource policies. | aws_core models them; the account must enable the analyzer. |
+| req-aydlette-vdr-aws-inside-out-11 | Re-evaluate on change events | Backlog | REQ-IRV-12:  | The collector runs on a schedule. |
+
+### Flows
+----
+RID: `req-aydlette-vdr-aws-flows`
+
+Status: `In Development`
+
+A CloudFront origin pointing at an S3 bucket or API Gateway API, and an `INVOKES_LAMBDA` edge, are observed flows. `ReceivesFrom` declares the flows into a component, each with the data flags it carries or `metadata` and a `FlowMetadataReason`. A sender the tag names but the grid does not have is counted, never invented.
+
+#### From the paper
+
+- **REQ-IRV-8**: Observed flows MUST be compared with declared flows. An undeclared flow from a public component into an internal component MUST be treated as undeclared exposure. Any other undeclared flow MUST be queued.
+- **REQ-PAI-5**: Every declared flow MUST state what it carries. A flow declared to carry a flag into a component without it MUST fail G5. A metadata-only flow MUST publish its reason. A flow from a sensitive component with undeclared contents, or seen only in telemetry, MUST be queued, and the receiving component MUST be classified as if it carried the source’s data flags until decided.
+
+#### Implementation
+
+`observe.py` (`configured_flows`); `tags.py` (`parse_receives_from`); `build.py`.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-aydlette-vdr-aws-flows-1 | Origins and invocations are flows | Implemented | REQ-IRV-8:  | `test_cloudfront_origins_and_invokes_lambda_are_flows` |
+| req-aydlette-vdr-aws-flows-2 | ReceivesFrom parses components, ARNs and metadata | Implemented | REQ-PAI-5:  | `test_receives_from_parses_components_arns_and_metadata` |
+| req-aydlette-vdr-aws-flows-3 | A flow without carries or reason is reported | Implemented | REQ-PAI-5:  | `test_receives_from_without_carries_or_reason_is_reported` |
+| req-aydlette-vdr-aws-flows-4 | ReceivesFrom becomes a declared flow | Implemented | REQ-PAI-5:  | `test_receives_from_becomes_a_declared_flow_between_the_two_resources` |
+| req-aydlette-vdr-aws-flows-5 | An unknown sender is counted, not invented | Implemented |  | `test_an_unknown_sender_is_counted_not_invented` |
+| req-aydlette-vdr-aws-flows-6 | VPC Flow Logs as a telemetry observer | Backlog | REQ-IRV-8:  | No flow logs in the account today. |
+
+### Outside-In Probe
+----
+RID: `req-aydlette-vdr-aws-outside-in`
+
+Status: `Implemented`
+
+For every resource with an internet endpoint the probe opens a TLS connection to its hostname (SNI set, so a result behind a shared edge is attributed to its hostname) and sends one `GET /`. Any HTTP response is a path; S3's `AccessDenied`, a disabled execute-api endpoint's 403, an unresolvable name or a refused connection is no path; anything else is no answer, and the component stays unobserved. An S3 redirect is followed once to the bucket's region. It tests reachability, not trust, and never sends credentials.
+
+#### From the paper
+
+- **REQ-IRV-3** (beyond CR26): Inside-out collection MUST run against live state with read-only credentials on every deploy, before publication, and on a governed schedule between deploys of at least once a day. Outside-in probing MUST run at least once a day and never less often than the rules require machine-based verification. Neither MAY weaken a resource.
+- **REQ-IRV-11**: Each outside-in result MUST record whether its probe was allowlisted. Results behind a shared edge MUST be attributed by hostname or server name.
+
+#### Implementation
+
+`outside_in.py` (pure; the probe is injectable); `collectors/outside_in/`.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-aydlette-vdr-aws-outside-in-1 | Every endpoint is a target, by hostname | Implemented | REQ-IRV-11:  | `test_targets_cover_every_endpoint_by_hostname` |
+| req-aydlette-vdr-aws-outside-in-2 | Verdicts | Implemented |  | `test_verdicts` |
+| req-aydlette-vdr-aws-outside-in-3 | Failures stay unanswered | Implemented | Any hostname answering is a path; a failed probe leaves the component unanswered, never no path. | `test_any_hostname_answering_is_a_path_and_failures_stay_unanswered` |
+| req-aydlette-vdr-aws-outside-in-4 | Allowlisting is recorded | Implemented | T42: An outside-in probe runs from an allowlisted address. Then: The result is marked allowlisted. | `test_outside_in_batch_is_keyed_apart_from_inside_out_and_records_allowlisting`, `test_allowlisted_comes_from_the_environment` |
+| req-aydlette-vdr-aws-outside-in-5 | An S3 redirect is followed once, never a path | Implemented |  | `test_an_s3_redirect_is_followed_once_and_never_read_as_a_path` |
+
+### GRIFT Batches
+----
+RID: `req-aydlette-vdr-aws-batch`
+
+Status: `Implemented`
+
+Each collector submits one GRIFT batch. Declarations, flows and observations have natural keys built from ARNs and `Component` values, so a rerun updates the same nodes. Every observation carries its observer, method, time and evidence.
+
+#### Implementation
+
+`build.py` (`build_document`, `build_outside_in`).
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-aydlette-vdr-aws-batch-1 | Observations cover paths and configured flows | Implemented |  | `test_observations_cover_paths_and_configured_flows` |
+| req-aydlette-vdr-aws-batch-2 | Identities are stable across runs | Implemented |  | `test_identities_are_stable_across_runs` |
+| req-aydlette-vdr-aws-batch-3 | Every edge starts at a node in the batch | Implemented |  | `test_every_edge_starts_at_a_node_in_the_batch` |
+
+### AWS Coverage
+----
+RID: `req-aydlette-vdr-aws-coverage`
+
+Status: `Implemented`
+
+Per aws_core resource type: resources, how many an observer covers, how many carry declaring tags and each tag. Per AWS source that can feed the method (Config, Access Analyzer, Security Hub, GuardDuty, Inspector, Flow Logs, Network Access Analyzer, tag policies): whether it is on (aws_core holds a node for it) and whether this adapter reads it.
+
+#### Implementation
+
+`coverage.py` (pure); `searches/aws_coverage.py`; `grift/searches.grift.json`.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-aydlette-vdr-aws-coverage-1 | Tag rows count observed, declaring and each tag | Implemented |  | `test_tag_rows_count_observed_declaring_and_each_tag` |
+| req-aydlette-vdr-aws-coverage-2 | A declared resource no observer covers is listed | Implemented |  | `test_a_declared_resource_no_observer_covers_is_listed` |
+| req-aydlette-vdr-aws-coverage-3 | Sources are on when aws_core holds a node | Implemented |  | `test_sources_are_on_when_aws_core_holds_a_node_and_inspector_is_unmodeled` |
+| req-aydlette-vdr-aws-coverage-4 | The shipped Search node matches the runner | Implemented |  | `test_the_shipped_search_node_matches_the_runner` |
+
+### AWS Finding Sources
+----
+RID: `req-aydlette-vdr-aws-findings`
+
+Status: `Backlog`
+
+AWS-native findings reach the method through `compliance_core`. Inspector v2 is the CVE source for Lambda, ECR and EC2; aws_core does not collect its findings yet (aws-core-tap#261). Security Hub resource criticality is a review signal for `MissionCritical`, never a declaration: an inferred Very High with no `MissionCritical` tag is queued, and nothing inferred lowers a rating. GuardDuty findings are observed exploitation.
+
+#### From the paper
+
+- **REQ-SRC-1**: Findings from every detection source, including scanners, penetration tests, disclosure reports, assessor findings, control and indicator status, and non-machine reviews, MUST enter one finding stream with the same fields. Each finding MUST keep its source’s detection time.
+- **REQ-LEV-1** (beyond CR26): LEV MUST be computed as in Figure 7, or as the SSVC overlay changes it, each check independent, first match deciding.
+
+#### Implementation
+
+None yet.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-aydlette-vdr-aws-findings-1 | Inspector findings reach the method | Backlog | REQ-SRC-1: An active Inspector finding appears as a compliance finding with a CVE-keyed vulnerability record, carried by its resource. | Waiting on aws-core-tap#261. |
+| req-aydlette-vdr-aws-findings-2 | Criticality is a review signal | Backlog | An inferred Very High or High criticality on a resource without MissionCritical opens a queue item; it never sets or lowers a declaration. | Needs Security Hub GetResourcesV2 in aws_core. |
+| req-aydlette-vdr-aws-findings-3 | GuardDuty is observed exploitation | Backlog | REQ-LEV-1: A GuardDuty finding on a component's resource marks its findings' exploitation as observed. |  |
+
+## Future
+
+- Access Analyzer as a second inside-out observer, once enabled in the account.
+- Inspector findings, once aws_core collects them.
+- Retire declarations, flows and observations whose tags or resources are gone.
