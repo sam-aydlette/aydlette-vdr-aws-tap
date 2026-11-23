@@ -131,3 +131,67 @@ def test_a_security_hub_finding_on_a_grid_is_rated_by_the_method():
     assert "severity fallback (medium)" in json.dumps(declared)
     assert not undeclared["resolved"] and undeclared["irv"]  # no declaration: the worst case
     assert undeclared["pain"] >= declared["pain"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-findings-1")
+@pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+def test_an_inspector_finding_projected_by_aws_core_is_rated_by_the_method():
+    """aws_core projects Inspector findings into compliance_core itself. This runs its projection on one stored row and
+    checks the method reads the result: no adapter step sits between them."""
+    from django.apps import apps
+    from tap_plugin.aws_core.collectors.boto3_collector import compliance
+    from tap_plugin.aws_core.collectors.boto3_collector.batch import address_batch, assemble_batch
+    from tap_plugin.aydlette_vdr.searches.pain import evaluate_rows
+    from tap_plugins.seeding import seed_plugin
+
+    from tap_grid.grift import grift_import
+    from tap_grid.models import Entity
+    from tap_grid.services import create_edge, create_node
+
+    for slug in ("fedramp_20x_vdr", "aydlette_vdr"):
+        for outcome in seed_plugin(apps.get_app_config(slug), actor=None):
+            assert outcome.read_error is None and outcome.result.success, (slug, outcome)
+
+    def node(etype: str, payload: dict[str, Any]) -> Entity:
+        made = create_node(etype, payload)
+        assert made.success, (etype, made.errors)
+        return Entity.objects.get(pk=made.entity_id)
+
+    account = "111122223333"  # AWS's documentation account id
+    fn_arn = f"arn:aws:lambda:us-east-2:{account}:function:fixture-fn"
+    fn = node("aws_core__aws_lambda", {"name": "fixture-fn", "function_arn": fn_arn})
+    decl = node("aydlette_vdr__declaration", {
+        "source": "fixture", "declaration_key": "fn", "exposure_intent": "internal", "data": ["pii"],
+        "agency_scope": "multi", "exposure_rationale": "Fixture: a worker function."})  # fmt: skip
+    create_edge(decl, fn, "DECLARES_COMPONENT__aydlette_vdr", {})
+    seen = node("aydlette_vdr__observation", {
+        "source": "fixture", "observation_key": "fn|inside-out", "observer": "inside-out", "kind": "internet-path",
+        "path_found": False, "observed_at": (NOW - timedelta(hours=1)).isoformat(), "method": "fixture",
+        "evidence": "fixture: no path"})  # fmt: skip
+    create_edge(seen, fn, "OBSERVES_COMPONENT__aydlette_vdr", {})
+
+    vector = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+    stored = {
+        "finding_arn": f"arn:aws:inspector2:us-east-2:{account}:finding/{1:032x}", "status": "ACTIVE",
+        "severity": "HIGH", "title": "CVE-2026-0001 - openssl", "description": "A flaw in openssl.",
+        "first_observed_at": "2026-11-01T00:00:00Z", "vulnerability_id": "CVE-2026-0001",
+        "related_vulnerabilities": [], "fix_available": "YES", "package_identities": None,
+        "cvss": [{"baseScore": 7.5, "scoringVector": vector, "version": "3.1", "source": "NVD"}],
+        "vulnerable_packages": [{"name": "openssl", "version": "3.0.2", "fixedInVersion": "3.0.8"}],
+        "resource_type": "AWS_LAMBDA_FUNCTION", "resource_id": fn_arn,
+    }  # fmt: skip
+    projection = compliance.project([stored], [])
+    assert projection.projected == 1 and projection.skipped == 0
+    addressed = address_batch(projection.nodes, projection.edges)
+    doc = assemble_batch(source="fixture.inspector_compliance", manifest_version="0", account_id=account, regions=[],
+                         node_envelopes=addressed.nodes, edge_envelopes=addressed.edges)  # fmt: skip
+    result = grift_import(doc)
+    assert result.success, result.errors
+
+    evaluated, _ = evaluate_rows({"now": NOW.isoformat()}, deadlines=False)
+    (row,) = evaluated
+    assert row["finding_source"] == "aws_inspector" and row["vuln_id"] == "CVE-2026-0001"
+    assert row["resolved"] and row["component_id"] == str(fn.pk)  # carried by the function it concerns
+    assert row["environmental"]["base_vector"] == vector  # the projection's CVSS is what the method reads
+    assert not row["irv"] and row["irv_basis"] == "declared internal"
+    assert row["environmental"]["modified"] == {"MAV": "A"}  # the backed perimeter, applied to Inspector's vector

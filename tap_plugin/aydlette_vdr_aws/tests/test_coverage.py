@@ -44,11 +44,11 @@ def test_a_declared_resource_no_observer_covers_is_listed():
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-coverage-3")
-def test_sources_are_on_when_aws_core_holds_a_node_and_inspector_is_unmodeled():
+def test_sources_are_on_when_aws_core_holds_a_node():
     rows = {s["source"]: s for s in coverage.source_rows({"access_analyzer": 1, "securityhub_hub_v2": 2})}
     assert rows["access_analyzer"]["on"] is True and rows["security_hub"]["nodes"] == 2
     assert rows["config_recorder"]["on"] is False
-    assert rows["inspector"]["on"] is None and rows["inspector"]["modeled_by_aws_core"] is False
+    assert rows["inspector"]["on"] is None and rows["inspector"]["regions"] == {}  # no region was asked
     assert [k for k, s in rows.items() if s["read_by_adapter"]] == ["security_hub"]  # its control findings
 
 
@@ -63,6 +63,22 @@ def test_the_shipped_search_node_matches_the_runner():
     module, _, key = n["definition"]["runner_key"].partition(":")
     manifest = tomllib.loads((PKG / "tap-plugin.toml").read_text())
     assert manifest["searches"][key] == f"{module}.aydlette_aws_coverage"
+
+
+def region(code, status):
+    fields = {"region_code": code, "inspector2_status": status}
+    return Resource(code, AWS + "account_region", code, None, fields, {}, None)
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-coverage-3")
+def test_inspector_is_on_when_a_region_reports_it_enabled():
+    mixed = coverage.inspector_regions([region("us-east-1", "DISABLED"), region("us-east-2", "ENABLED"),
+                                        region("eu-west-1", None)])  # fmt: skip
+    assert mixed == {"us-east-1": "DISABLED", "us-east-2": "ENABLED"}
+    row = {s["source"]: s for s in coverage.source_rows({"inspector2_finding": 3}, mixed)}["inspector"]
+    assert row["on"] is True and row["nodes"] == 3 and row["regions"] == mixed and not row["read_by_adapter"]
+    off = {s["source"]: s for s in coverage.source_rows({}, {"us-east-1": "DISABLED"})}["inspector"]
+    assert off["on"] is False
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-coverage-3")

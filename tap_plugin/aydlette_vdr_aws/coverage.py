@@ -58,9 +58,10 @@ SOURCES: tuple[Source, ...] = (
            "MissionCritical, is not read yet.", True),
     Source("guardduty", "GuardDuty", ("guardduty_detector",),
            "Threat findings: exploitation observed, which makes a finding LEV.", False),
-    Source("inspector", "Amazon Inspector", (),
-           "CVE findings for Lambda, ECR and EC2 with EPSS and exploit availability: the advisory feed's source. "
-           "aws_core does not model Inspector findings yet.", False),
+    Source("inspector", "Amazon Inspector", ("inspector2_finding",),
+           "CVE findings for Lambda, ECR and EC2: the advisory feed's source. aws_core projects them into "
+           "compliance_core itself (its inspector_compliance_findings option), so they reach the method with no "
+           "adapter step. On when a region's Inspector status is ENABLED.", False),
     Source("flow_logs", "VPC Flow Logs", ("ec2_flow_log",),
            "Observed flows: a telemetry observer (REQ-IRV-8).", False),
     Source("network_access_analyzer", "Network Access Analyzer", ("ec2_network_insights_access_scope_analysis",),
@@ -101,11 +102,28 @@ def tag_rows(resources: Iterable[Resource], observed: set[str], prefix: str = ""
     return rows
 
 
-def source_rows(counts: Mapping[str, int]) -> list[dict[str, Any]]:
-    """Each AWS source: on (aws_core holds a node for it), the node count, and whether this adapter reads it."""
-    return [
+def inspector_regions(resources: Iterable[Resource]) -> dict[str, str]:
+    """Inspector's status by region, from aws_core's account-region nodes. A region aws_core did not ask is absent."""
+    return {
+        str(r.fields.get("region_code") or r.name): str(r.fields["inspector2_status"])
+        for r in resources
+        if r.entity_type == AWS + "account_region" and r.fields.get("inspector2_status")
+    }
+
+
+def source_rows(counts: Mapping[str, int], inspector: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+    """Each AWS source: on (aws_core holds a node for it), the node count, and whether this adapter reads it.
+
+    Inspector has no node of its own, and its findings exist only once it finds something. It is on when any region's
+    status is ENABLED, off when every region aws_core asked says otherwise, and unknown when none was asked."""
+    rows: list[dict[str, Any]] = [
         {"source": s.key, "name": s.name, "on": any(counts.get(t, 0) for t in s.types) if s.types else None,
          "nodes": sum(counts.get(t, 0) for t in s.types), "modeled_by_aws_core": bool(s.types),
          "read_by_adapter": s.read, "gives": s.gives}
         for s in SOURCES
     ]  # fmt: skip
+    for row in rows:
+        if row["source"] == "inspector":
+            row["on"] = any(v == "ENABLED" for v in inspector.values()) if inspector else None
+            row["regions"] = dict(sorted((inspector or {}).items()))
+    return rows

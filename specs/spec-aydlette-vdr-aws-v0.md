@@ -44,7 +44,7 @@ Statuses follow the core spec: an acceptance criterion is `Implemented` only whe
 | req-aydlette-vdr-aws-outside-in | [Outside-In Probe](#outside-in-probe) | Implemented | One TLS connection and one GET per internet endpoint, attributed by hostname; a failed probe is never read as no path. |
 | req-aydlette-vdr-aws-batch | [GRIFT Batches](#grift-batches) | Implemented | Stable identities across runs, every edge anchored in its batch, observations stamped with time and observer. |
 | req-aydlette-vdr-aws-coverage | [AWS Coverage](#aws-coverage) | Implemented | `aydlette-aws-coverage`: tags by resource type, and which AWS sources are on and read. |
-| req-aydlette-vdr-aws-findings | [AWS Finding Sources](#aws-finding-sources) | In Development | Security Hub control findings converted into the findings the method reads; Inspector, resource criticality and GuardDuty still to come. |
+| req-aydlette-vdr-aws-findings | [AWS Finding Sources](#aws-finding-sources) | In Development | Security Hub control findings converted into the findings the method reads, and Inspector findings through aws_core's projection; resource criticality and GuardDuty still to come. |
 
 ### Declarations From Tags
 ----
@@ -225,7 +225,7 @@ Per aws_core resource type: resources, how many an observer covers, how many car
 | --- | --- | :---: | --- | --- |
 | req-aydlette-vdr-aws-coverage-1 | Tag rows count observed, declaring and each tag | Implemented |  | `test_tag_rows_count_observed_declaring_and_each_tag` |
 | req-aydlette-vdr-aws-coverage-2 | A declared resource no observer covers is listed | Implemented |  | `test_a_declared_resource_no_observer_covers_is_listed` |
-| req-aydlette-vdr-aws-coverage-3 | Sources are on when aws_core holds a node | Implemented |  | `test_sources_are_on_when_aws_core_holds_a_node_and_inspector_is_unmodeled` |
+| req-aydlette-vdr-aws-coverage-3 | Sources are on when aws_core holds a node | Implemented |  | `test_sources_are_on_when_aws_core_holds_a_node`, `test_inspector_is_on_when_a_region_reports_it_enabled`, `test_a_service_node_without_configuration_still_shows_its_source_as_on` |
 | req-aydlette-vdr-aws-coverage-4 | The shipped Search node matches the runner | Implemented |  | `test_the_shipped_search_node_matches_the_runner` |
 
 ### AWS Finding Sources
@@ -234,7 +234,7 @@ RID: `req-aydlette-vdr-aws-findings`
 
 Status: `In Development`
 
-AWS-native findings reach the method through `compliance_core`. The collector `aydlette_vdr_aws:aws_findings` converts the Security Hub control findings aws_core holds: each becomes a compliance finding carried by the resources it concerns (`CONCERNS_RESOURCE`), with a vulnerability record keyed by its control id (`aws-securityhub:<control>`, the key a governed check vector uses) and finding facts holding its severity label. A finding is open when its control failed, its record is active and its workflow is not resolved; a finding suppressed in Security Hub stays open, because the method closes a finding only through its own dispositions. Findings other products forward into Security Hub are skipped, so nothing is counted twice. Inspector v2 is the CVE source for Lambda, ECR and EC2; aws_core does not collect its findings yet (aws-core-tap#261). Security Hub resource criticality is a review signal for `MissionCritical`, never a declaration: an inferred Very High with no `MissionCritical` tag is queued, and nothing inferred lowers a rating. GuardDuty findings are observed exploitation.
+AWS-native findings reach the method through `compliance_core`. The collector `aydlette_vdr_aws:aws_findings` converts the Security Hub control findings aws_core holds: each becomes a compliance finding carried by the resources it concerns (`CONCERNS_RESOURCE`), with a vulnerability record keyed by its control id (`aws-securityhub:<control>`, the key a governed check vector uses) and finding facts holding its severity label. A finding is open when its control failed, its record is active and its workflow is not resolved; a finding suppressed in Security Hub stays open, because the method closes a finding only through its own dispositions. Findings other products forward into Security Hub are skipped, so nothing is counted twice. Inspector v2 is the CVE source for Lambda, ECR and EC2. aws_core projects its findings into `compliance_core` itself (its `inspector_compliance_findings` credential option), each carried by the resource it concerns, so they reach the method with no adapter step. Security Hub resource criticality is a review signal for `MissionCritical`, never a declaration: an inferred Very High with no `MissionCritical` tag is queued, and nothing inferred lowers a rating. GuardDuty findings are observed exploitation.
 
 #### From the paper
 
@@ -249,7 +249,7 @@ AWS-native findings reach the method through `compliance_core`. The collector `a
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
-| req-aydlette-vdr-aws-findings-1 | Inspector findings reach the method | Backlog | REQ-SRC-1: An active Inspector finding appears as a compliance finding with a CVE-keyed vulnerability record, carried by its resource. | Waiting on aws-core-tap#261. |
+| req-aydlette-vdr-aws-findings-1 | Inspector findings reach the method | Implemented | REQ-SRC-1: An active Inspector finding, projected by aws_core, appears as a compliance finding with a CVE-keyed vulnerability record and its CVSS vector, carried by its resource, and the method rates it. | `test_an_inspector_finding_projected_by_aws_core_is_rated_by_the_method` |
 | req-aydlette-vdr-aws-findings-2 | Criticality is a review signal | Backlog | An inferred Very High or High criticality on a resource without MissionCritical opens a queue item; it never sets or lowers a declaration. | Needs Security Hub GetResourcesV2 in aws_core. |
 | req-aydlette-vdr-aws-findings-3 | GuardDuty is observed exploitation | Backlog | REQ-LEV-1: A GuardDuty finding on a component's resource marks its findings' exploitation as observed. |  |
 | req-aydlette-vdr-aws-findings-4 | A failed, active control is an open finding | Implemented | REQ-SRC-1: FAILED, ACTIVE and not RESOLVED is open; anything else is resolved; SUPPRESSED stays open; other products' findings are skipped. | `test_a_failed_active_control_is_open_and_anything_else_is_resolved`, `test_findings_forwarded_from_other_products_are_skipped` |
@@ -259,5 +259,4 @@ AWS-native findings reach the method through `compliance_core`. The collector `a
 ## Future
 
 - Access Analyzer as a second inside-out observer, once enabled in the account.
-- Inspector findings, once aws_core collects them.
 - Retire declarations, flows and observations whose tags or resources are gone.

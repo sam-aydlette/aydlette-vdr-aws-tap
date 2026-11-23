@@ -57,6 +57,10 @@ def aydlette_aws_coverage(
         "nodes": [],
         "edges": [],
         "rows": rows,
-        "info": {"totals": totals, "aws_sources": coverage.source_rows(counts), "tag_fields": coverage.TAG_KEYS},
+        "info": {
+            "totals": totals,
+            "aws_sources": coverage.source_rows(counts, coverage.inspector_regions(resources)),
+            "tag_fields": coverage.TAG_KEYS,
+        },
         "warnings": {},
     }
