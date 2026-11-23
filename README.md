@@ -5,13 +5,19 @@ The AWS adapter for [aydlette-vdr-tap](../aydlette-vdr-tap), which implements th
 method and is vendor-neutral. This plugin is the prescriptive part for AWS: it says which tags to set, and turns
 aws_core's facts into the core's declarations and observations.
 
-Two collectors. Run both after each aws_core sweep. An observation older than the profile's freshness window (at most a
+Three collectors. Run them after each aws_core sweep. An observation older than the profile's freshness window (at most a
 day) fails G7.
 
 * `aydlette_vdr_aws:aws_observer`, inside-out. It reads aws_core's nodes on the grid and calls no AWS API, so it needs
   no credential.
 * `aydlette_vdr_aws:outside_in`, outside-in (REQ-IRV-3). It sends one unauthenticated HTTPS `GET` to each endpoint
   aws_core knows of, from wherever TAP runs. See [Outside-in](#3-observe-outside-in).
+
+* `aydlette_vdr_aws:aws_findings` turns the Security Hub control findings aws_core holds into the findings the method
+  reads. It also reads only the grid. See [Findings](#4-findings).
+
+The method evaluates `compliance_core` findings. Without a source of those it returns no rows: on AWS that is this
+collector for Security Hub controls, and aws_core's own Inspector projection for CVEs.
 
 ## 1. Declare: the tag schema
 
@@ -70,6 +76,20 @@ covers gets no answer, so it shows as G7 rather than as a guess.
 
 Configured flows: each CloudFront origin to its S3 bucket or API Gateway API, and each `INVOKES_LAMBDA` edge.
 
+Unauthenticated ingress (`unauth-ingress`): whether a request can reach a resource without authenticating. It backs the
+method's Modified Privileges Required.
+
+| Resource | Unauthenticated when | Rule |
+|---|---|---|
+| API Gateway HTTP API, or a stage of one | any route's authorization type is NONE, or a JWT route's user pool lets anyone sign up | apigw-route-auth |
+| Lambda function | its function URL's auth type is not AWS_IAM, or an HTTP API that invokes it has a NONE route | lambda-ingress-auth |
+
+A JWT route counts as authenticated only when its issuer is a Cognito user pool on the grid with admin-only sign-up
+(`AllowAdminCreateUserOnly`). No answer where a request may go unseen: route authorization types not read, a JWT issuer
+that is not such a pool or whose sign-up setting was not read, a REST API invoker, or a function that
+only AWS services invoke (its input is what it fetches). aws_core does not collect a function's resource policy, and the
+evidence says so.
+
 ## 3. Observe: outside-in
 
 `outside_in.py` sends one TLS `GET` to each hostname, with SNI set so a result behind a shared edge is attributed to its
@@ -95,7 +115,24 @@ Not covered here: flow telemetry such as VPC Flow Logs, and Network Access Analy
 Known gap: the collector only adds and updates nodes. When a tag or resource is removed, its declaration, flow or
 observation stays on the grid until it is retired. Observations go stale and fail G7, but declarations and flows do not.
 
-## 4. Coverage
+## 4. Findings
+
+`findings.py` converts each Security Hub control finding into a `compliance_core` finding.
+
+| Security Hub | Becomes |
+|---|---|
+| compliance FAILED, record ACTIVE, workflow not RESOLVED | an open finding; anything else is resolved |
+| each resource the finding concerns (`CONCERNS_RESOURCE`) | the finding's carrier, which is how the method finds its declaration |
+| the control id, for example `S3.8` | a vulnerability record `aws-securityhub:S3.8` with no vector |
+| the severity label | finding facts, read by the profile's severity fallback |
+| first observed | the detection time the clock starts from |
+
+A control is a check, so it has no prediction score and the method reads it as likely exploitable. Its impact comes from
+the severity label unless a governed check vector (`aydlette_vdr__check_vector`) is keyed to the control. A finding
+suppressed in Security Hub stays open: the method closes a finding only through its own dispositions, which name who
+decided and when it is reviewed. Findings that other products forward into Security Hub are skipped.
+
+## 5. Coverage
 
 The Search `aydlette-aws-coverage` adds what only the AWS side knows to aydlette_vdr's `aydlette-coverage`:
 
@@ -104,8 +141,7 @@ The Search `aydlette-aws-coverage` adds what only the AWS side knows to aydlette
   core Search. A missing `AgencyScope`, for example, is declared multi-agency.
 * **AWS sources.** For IAM Access Analyzer, Config (recorder and conformance packs), Security Hub, GuardDuty, Inspector,
   VPC Flow Logs, Network Access Analyzer and Organizations tag policies: whether each is on in the account (aws_core holds
-  a node for it), and whether this adapter reads it yet. None is read in v0.1. aws_core does not model Inspector findings
-  yet.
+  a node for it), and whether this adapter reads it yet.
 
 ## Layout
 
@@ -114,7 +150,9 @@ The Search `aydlette-aws-coverage` adds what only the AWS side knows to aydlette
 * `build.py`: the GRIFT documents, pure.
 * `outside_in.py`: targets, the probe and its verdicts, pure (the probe is injectable for tests).
 * `coverage.py`: tags by resource type and the AWS sources, pure; `searches/aws_coverage.py` runs it on the grid.
-* `collectors/aws_observer/`, `collectors/outside_in/`: read aws_core nodes, write one GRIFT batch each through `submit_grift`.
+* `findings.py`: Security Hub control findings as the method's findings, pure.
+* `collectors/aws_observer/`, `collectors/outside_in/`, `collectors/aws_findings/`: read aws_core nodes, write one GRIFT
+  batch each through `submit_grift`.
 
 ## Specification and contributing
 

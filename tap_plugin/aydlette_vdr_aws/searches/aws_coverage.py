@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from django.apps import apps
 from tap_plugin.aydlette_vdr.searches.pain import load_reconcile_inputs
 
-from tap_grid.models import Search
+from tap_grid.gryphon import read_scope
+from tap_grid.models import BaseModel, Search
 
 from .. import coverage
 from ..collectors.aws_observer.collector import load_resources
@@ -21,6 +23,19 @@ DESCRIPTION = (
 )
 
 
+def node_counts(*, db_alias: str) -> Counter[str]:
+    """How many nodes the grid holds of each aws_core type. Every type counts: a service's own node (a Security Hub hub,
+    a Config recorder) often has no `configuration` field, so it is not among the resources the observer loads."""
+    counts: Counter[str] = Counter()
+    for model in apps.get_app_config("aws_core").get_models():
+        etype = getattr(model, "ENTITY_TYPE", None)
+        if etype and issubclass(model, BaseModel):
+            counts[etype.removeprefix(AWS)] = read_scope.node_relation(
+                read_scope.DEFAULT_SCOPE, model, db_alias=db_alias
+            ).count()
+    return counts
+
+
 def aydlette_aws_coverage(
     search: Search, inputs: dict[str, Any], *, db_alias: str, layer: str = "full"
 ) -> dict[str, Any]:
@@ -30,7 +45,7 @@ def aydlette_aws_coverage(
     _, observations, _ = load_reconcile_inputs({}, db_alias=db_alias)
     observed = {o.target for o in observations} | {o.source for o in observations if o.source}
     rows = coverage.tag_rows(resources, observed)
-    counts = Counter(r.entity_type.removeprefix(AWS) for r in resources)
+    counts = node_counts(db_alias=db_alias)
     in_scope = [r for r in rows if r["observed"]]
     totals = {
         "resource_types_observed": len(in_scope),

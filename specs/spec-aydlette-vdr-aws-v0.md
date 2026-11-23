@@ -40,10 +40,11 @@ Statuses follow the core spec: an acceptance criterion is `Implemented` only whe
 | req-aydlette-vdr-aws-tags | [Declarations From Tags](#declarations-from-tags) | In Development | ExposureIntent (or InternetReachable), DataSensitivity, MissionCritical, AgencyScope and the deciders, as tags; bad values dropped and reported. |
 | req-aydlette-vdr-aws-inside-out | [Inside-Out Rules](#inside-out-rules) | In Development | One rule per resource type over aws_core's facts; a rule that cannot answer emits nothing, never a guess. |
 | req-aydlette-vdr-aws-flows | [Flows](#flows) | In Development | Configured flows (CloudFront origins, INVOKES_LAMBDA) are observed; ReceivesFrom tags declare flows and what they carry. |
+| req-aydlette-vdr-aws-ingress | [Unauthenticated Ingress](#unauthenticated-ingress) | Implemented | Whether a request can reach a component without authenticating, from API Gateway route authorization, the token issuer's sign-up setting and function URL auth; answered only where every request is visible. |
 | req-aydlette-vdr-aws-outside-in | [Outside-In Probe](#outside-in-probe) | Implemented | One TLS connection and one GET per internet endpoint, attributed by hostname; a failed probe is never read as no path. |
 | req-aydlette-vdr-aws-batch | [GRIFT Batches](#grift-batches) | Implemented | Stable identities across runs, every edge anchored in its batch, observations stamped with time and observer. |
 | req-aydlette-vdr-aws-coverage | [AWS Coverage](#aws-coverage) | Implemented | `aydlette-aws-coverage`: tags by resource type, and which AWS sources are on and read. |
-| req-aydlette-vdr-aws-findings | [AWS Finding Sources](#aws-finding-sources) | Backlog | Inspector, Security Hub resource criticality and GuardDuty as inputs; waiting on aws_core and account enablement. |
+| req-aydlette-vdr-aws-findings | [AWS Finding Sources](#aws-finding-sources) | In Development | Security Hub control findings converted into the findings the method reads; Inspector, resource criticality and GuardDuty still to come. |
 
 ### Declarations From Tags
 ----
@@ -137,6 +138,28 @@ A CloudFront origin pointing at an S3 bucket or API Gateway API, and an `INVOKES
 | req-aydlette-vdr-aws-flows-5 | An unknown sender is counted, not invented | Implemented |  | `test_an_unknown_sender_is_counted_not_invented` |
 | req-aydlette-vdr-aws-flows-6 | VPC Flow Logs as a telemetry observer | Backlog | REQ-IRV-8:  | No flow logs in the account today. |
 
+### Unauthenticated Ingress
+----
+RID: `req-aydlette-vdr-aws-ingress`
+
+Status: `Implemented`
+
+An inside-out `unauth-ingress` observation says whether a request can reach a component without authenticating. It backs the method's Modified Privileges Required (aydlette_vdr, `req-aydlette-vdr-env`). An HTTP API (and each stage of one) is unauthenticated when any route's authorization type is NONE. A JWT route counts as authenticated only when the API's issuer is a Cognito user pool on the grid (`AUTHENTICATES_VIA_USER_POOL`) whose sign-up is admin-only (`AllowAdminCreateUserOnly`); a pool anyone can sign up to is unauthenticated, because anyone can get a token. A Lambda function is unauthenticated when its function URL's auth type is not AWS_IAM, or when an HTTP API that invokes it has a NONE route. No answer is emitted where the rule cannot see every request: route authorization types not read, a JWT issuer that is not a user pool on the grid or whose sign-up setting was not read, a REST API invoker (method authorization is not read), or a function only AWS services invoke, whose input is what it fetches. aws_core does not collect a function's resource policy, and each answer's evidence says so.
+
+#### Implementation
+
+`observe.py` (`unauth_ingress`); `build.py`.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-aydlette-vdr-aws-ingress-1 | An HTTP API is unauthenticated when any route is | Implemented | A NONE route is an unauthenticated ingress; all routes authorized is none; unread route types give no answer; a stage takes its API's answer. | `test_an_http_api_is_unauthenticated_when_any_route_is` |
+| req-aydlette-vdr-aws-ingress-2 | A function takes its request invokers' answer | Implemented | An invoking HTTP API's routes and the function URL's auth type decide; AWS_IAM counts as authenticated. | `test_a_function_takes_its_request_invokers_answer` |
+| req-aydlette-vdr-aws-ingress-3 | No answer where a request may be unseen | Implemented | A function only AWS services invoke, a REST API invoker, unread route or URL auth types, or no invoker at all: no observation. | `test_no_answer_where_the_rule_cannot_see_every_request` |
+| req-aydlette-vdr-aws-ingress-4 | The batch carries the observations | Implemented | The API and the function it invokes each get one `unauth-ingress` observation, counted in the run. | `test_unauth_ingress_observations_are_built_for_the_api_and_the_function_it_invokes` |
+| req-aydlette-vdr-aws-ingress-5 | A token route needs admin-only sign-up | Implemented | A JWT route is authenticated only when its user pool's sign-up is admin-only; open sign-up is unauthenticated; an issuer or setting not on the grid gives no answer. | `test_a_token_route_is_authenticated_only_when_sign_up_is_admin_only` |
+
 ### Outside-In Probe
 ----
 RID: `req-aydlette-vdr-aws-outside-in`
@@ -209,9 +232,9 @@ Per aws_core resource type: resources, how many an observer covers, how many car
 ----
 RID: `req-aydlette-vdr-aws-findings`
 
-Status: `Backlog`
+Status: `In Development`
 
-AWS-native findings reach the method through `compliance_core`. Inspector v2 is the CVE source for Lambda, ECR and EC2; aws_core does not collect its findings yet (aws-core-tap#261). Security Hub resource criticality is a review signal for `MissionCritical`, never a declaration: an inferred Very High with no `MissionCritical` tag is queued, and nothing inferred lowers a rating. GuardDuty findings are observed exploitation.
+AWS-native findings reach the method through `compliance_core`. The collector `aydlette_vdr_aws:aws_findings` converts the Security Hub control findings aws_core holds: each becomes a compliance finding carried by the resources it concerns (`CONCERNS_RESOURCE`), with a vulnerability record keyed by its control id (`aws-securityhub:<control>`, the key a governed check vector uses) and finding facts holding its severity label. A finding is open when its control failed, its record is active and its workflow is not resolved; a finding suppressed in Security Hub stays open, because the method closes a finding only through its own dispositions. Findings other products forward into Security Hub are skipped, so nothing is counted twice. Inspector v2 is the CVE source for Lambda, ECR and EC2; aws_core does not collect its findings yet (aws-core-tap#261). Security Hub resource criticality is a review signal for `MissionCritical`, never a declaration: an inferred Very High with no `MissionCritical` tag is queued, and nothing inferred lowers a rating. GuardDuty findings are observed exploitation.
 
 #### From the paper
 
@@ -220,7 +243,7 @@ AWS-native findings reach the method through `compliance_core`. Inspector v2 is 
 
 #### Implementation
 
-None yet.
+`findings.py` (`build_findings`); `collectors/aws_findings/`.
 
 #### Acceptance Criteria
 
@@ -229,6 +252,9 @@ None yet.
 | req-aydlette-vdr-aws-findings-1 | Inspector findings reach the method | Backlog | REQ-SRC-1: An active Inspector finding appears as a compliance finding with a CVE-keyed vulnerability record, carried by its resource. | Waiting on aws-core-tap#261. |
 | req-aydlette-vdr-aws-findings-2 | Criticality is a review signal | Backlog | An inferred Very High or High criticality on a resource without MissionCritical opens a queue item; it never sets or lowers a declaration. | Needs Security Hub GetResourcesV2 in aws_core. |
 | req-aydlette-vdr-aws-findings-3 | GuardDuty is observed exploitation | Backlog | REQ-LEV-1: A GuardDuty finding on a component's resource marks its findings' exploitation as observed. |  |
+| req-aydlette-vdr-aws-findings-4 | A failed, active control is an open finding | Implemented | REQ-SRC-1: FAILED, ACTIVE and not RESOLVED is open; anything else is resolved; SUPPRESSED stays open; other products' findings are skipped. | `test_a_failed_active_control_is_open_and_anything_else_is_resolved`, `test_findings_forwarded_from_other_products_are_skipped` |
+| req-aydlette-vdr-aws-findings-5 | A finding keeps its resources, control, severity and detection time | Implemented | REQ-SRC-1: one carrier edge per concerned resource, one vulnerability record per control, the severity label as finding facts, and Security Hub's first-observed time. | `test_a_finding_keeps_its_resources_control_severity_and_detection_time`, `test_a_finding_with_no_control_or_severity_gets_no_record_or_facts` |
+| req-aydlette-vdr-aws-findings-6 | The method rates a converted finding on a grid | Implemented | Read from aws_core's nodes and imported, an open finding on a declared resource is resolved and rated; one on an undeclared resource is the worst case; a passing control is no row. | `test_a_security_hub_finding_on_a_grid_is_rated_by_the_method` |
 
 ## Future
 

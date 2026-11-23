@@ -119,3 +119,20 @@ def test_every_edge_starts_at_a_node_in_the_batch():
     for e in batch["edges"]:
         fk = e["edge"]["from_key"]
         assert (fk["entity_type"], str(sorted(fk["key"].items()))) in present
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-ingress-4")
+def test_unauth_ingress_observations_are_built_for_the_api_and_the_function_it_invokes():
+    api = Resource("api", AWS + "apigateway_http_api", "api", "arn:api",
+                   {"route_authorization_types": {"ANY /api/{proxy+}": "JWT"}}, {}, None)  # fmt: skip
+    fn = Resource("fn", AWS + "lambda", "fn", "arn:fn", {"function_arn": "arn:fn"}, {}, None)
+    users = Resource("pool", AWS + "cognito_user_pool", "users", "arn:pool", {},
+                     {"AdminCreateUserConfig": {"AllowAdminCreateUserOnly": True}}, None)  # fmt: skip
+    edges = [
+        Edge("INVOKES_LAMBDA__aws_core", "api", "fn"),
+        Edge("AUTHENTICATES_VIA_USER_POOL__aws_core", "api", "pool"),
+    ]
+    doc, counts = build.build_document([api, fn, users], edges, NOW)
+    obs = [n["node"] for n in doc["batches"][0]["nodes"] if n["node"].get("kind") == "unauth-ingress"]
+    assert {o["observation_key"] for o in obs} == {"arn:api|unauth-ingress", "arn:fn|unauth-ingress"}
+    assert not any(o["path_found"] for o in obs) and counts["authenticated_ingress"] == 2

@@ -161,3 +161,67 @@ def test_receives_from_without_carries_or_reason_is_reported():
                     "ReceivesFrom": "arn:aws:lambda:us-east-2:1:function:fn queue:metadata"})  # fmt: skip
     assert d.receives_from[0] == tags.Inbound("arn:aws:lambda:us-east-2:1:function:fn")
     assert len(d.problems) == 2
+
+
+# ------------------------------------------------------------------------------------------- unauthenticated ingress
+JWT_ONLY = {"ANY /api/{proxy+}": "JWT"}
+WITH_DEFAULT = {"$default": "NONE", "ANY /api/{proxy+}": "JWT"}
+
+
+def api_with(routes, eid="api"):
+    return R("apigateway_http_api", eid, fields={"route_authorization_types": routes})
+
+
+def pool(admin_only):
+    cfg = {} if admin_only is None else {"AdminCreateUserConfig": {"AllowAdminCreateUserOnly": admin_only}}
+    return {"api_pools": {"api": [R("cognito_user_pool", "pool", cfg=cfg)]}}
+
+
+ADMIN_ONLY = pool(True)
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-ingress-1")
+def test_an_http_api_is_unauthenticated_when_any_route_is():
+    assert observe.unauth_ingress(api_with(WITH_DEFAULT), {}).path_found
+    jwt = observe.unauth_ingress(api_with(JWT_ONLY), ADMIN_ONLY)
+    assert not jwt.path_found and jwt.kind == "unauth-ingress" and jwt.method == "apigw-route-auth"
+    assert observe.unauth_ingress(api_with(None), {}) is None  # not read: no answer
+    st = observe.unauth_ingress(R("apigateway_stage", "st"), {"stage_api": {"st": api_with(JWT_ONLY)}, **ADMIN_ONLY})
+    assert st.target == "st" and not st.path_found
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-ingress-2")
+def test_a_function_takes_its_request_invokers_answer():
+    fn = R("lambda", "fn", fields={"function_arn": "arn:fn"})
+    authed = observe.unauth_ingress(fn, {"invokers": {"fn": [api_with(JWT_ONLY)]}, **ADMIN_ONLY})
+    assert not authed.path_found and authed.method == "lambda-ingress-auth"
+    assert "resource policy is not read" in authed.evidence
+    assert observe.unauth_ingress(fn, {"invokers": {"fn": [api_with(WITH_DEFAULT)]}}).path_found
+    assert observe.unauth_ingress(fn, {"function_url_auth": {"arn:fn": "NONE"}}).path_found
+    assert not observe.unauth_ingress(fn, {"function_url_auth": {"arn:fn": "AWS_IAM"}}).path_found
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-ingress-3")
+def test_no_answer_where_the_rule_cannot_see_every_request():
+    fn = R("lambda", "fn", fields={"function_arn": "arn:fn"})
+    scheduled = {"invokers": {"fn": [R("eventbridge_rule", "rule")]}}
+    assert observe.unauth_ingress(fn, scheduled) is None  # only AWS services invoke it
+    assert observe.unauth_ingress(fn, {"invokers": {"fn": [R("apigateway_rest_api", "rest")]}}) is None
+    assert observe.unauth_ingress(fn, {"invokers": {"fn": [api_with(None)]}}) is None
+    assert observe.unauth_ingress(fn, {"function_url_auth": {"arn:fn": None}}) is None
+    assert observe.unauth_ingress(fn, {}) is None
+    mixed = {"invokers": {"fn": [api_with(JWT_ONLY), R("eventbridge_rule", "rule")]}, **ADMIN_ONLY}
+    assert not observe.unauth_ingress(fn, mixed).path_found
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-ingress-5")
+def test_a_token_route_is_authenticated_only_when_sign_up_is_admin_only():
+    backed = observe.unauth_ingress(api_with(JWT_ONLY), ADMIN_ONLY)
+    assert not backed.path_found and "admin-only sign-up" in backed.evidence
+    open_signup = observe.unauth_ingress(api_with(JWT_ONLY), pool(False))
+    assert open_signup.path_found and "lets anyone sign up" in open_signup.evidence
+    assert observe.unauth_ingress(api_with(JWT_ONLY), pool(None)) is None  # setting not read: no answer
+    assert observe.unauth_ingress(api_with(JWT_ONLY), {}) is None  # the issuer is not a pool on the grid
+    assert not observe.unauth_ingress(api_with({"ANY /x": "AWS_IAM"}), {}).path_found  # no token route: no pool needed
+    fn = R("lambda", "fn", fields={"function_arn": "arn:fn"})
+    assert observe.unauth_ingress(fn, {"invokers": {"fn": [api_with(JWT_ONLY)]}, **pool(False)}).path_found

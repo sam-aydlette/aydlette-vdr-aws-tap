@@ -3,11 +3,12 @@ plugin_version = "0.1.0"
 requires_tap = ">=0.3.1"
 slug = "aydlette_vdr_aws"
 name = "Aydlette VDR AWS"
-description = "The AWS adapter for the vulnerability-evidence method: declarations from resource tags and inside-out reachability and flow observations, derived from aws_core's nodes."
+description = "The AWS adapter for the vulnerability-evidence method: declarations from resource tags, inside-out reachability and flow observations, and Security Hub control findings, derived from aws_core's nodes."
 
 depends_on = [
-    { slug = "aydlette_vdr", note = "vocabulary dependency: writes its declaration and observation nodes and their edges. Import dependency: the coverage Search reads observations through aydlette_vdr's reconciliation loader." },
-    { slug = "aws_core", note = "input: reads aws_core's resource nodes, tags, configuration and INVOKES_LAMBDA / REFERENCES_SECURITY_GROUP edges." },
+    { slug = "aydlette_vdr", note = "vocabulary dependency: writes its declaration, observation and finding-facts nodes and their edges. Import dependency: the coverage Search reads observations through aydlette_vdr's reconciliation loader." },
+    { slug = "aws_core", note = "input: reads aws_core's resource nodes, tags, configuration and INVOKES_LAMBDA / REFERENCES_SECURITY_GROUP edges, and its Security Hub findings with their CONCERNS_RESOURCE edges." },
+    { slug = "compliance_core", note = "vocabulary dependency: the aws_findings collector writes compliance_finding and compliance_vulnerability nodes and their CARRIES_COMPLIANCE_FINDING and CONCERNS_COMPLIANCE_VULNERABILITY edges." },
 ]
 
 [grift]

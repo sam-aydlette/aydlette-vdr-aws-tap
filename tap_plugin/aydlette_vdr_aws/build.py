@@ -101,12 +101,20 @@ def build_document(
     ctx: dict[str, Any] = {
         "function_urls": {r.fields.get("function_arn"): r.fields.get("function_url")
                           for r in resources if r.entity_type == observe.AWS + "lambda_function_url"},
+        "function_url_auth": {r.fields.get("function_arn"): r.fields.get("auth_type")
+                              for r in resources if r.entity_type == observe.AWS + "lambda_function_url"},
+        "invokers": defaultdict(list),
+        "api_pools": defaultdict(list),
         "instance_sgs": defaultdict(list),
         "stage_api": {e.source: by_id[e.target] for e in edges if e.edge_type == "DEPLOYS_API__aws_core" and e.target in by_id},
     }  # fmt: skip
     for e in edges:
         if e.edge_type == "REFERENCES_SECURITY_GROUP__aws_core" and e.target in by_id:
             ctx["instance_sgs"][e.source].append(by_id[e.target].configuration or {})
+        if e.edge_type == "INVOKES_LAMBDA__aws_core" and e.source in by_id:
+            ctx["invokers"][e.target].append(by_id[e.source])
+        if e.edge_type == "AUTHENTICATES_VIA_USER_POOL__aws_core" and e.target in by_id:
+            ctx["api_pools"][e.source].append(by_id[e.target])
 
     def observation(found: observe.Found, key: str) -> None:
         node_key = {"source": SOURCE, "observation_key": key}
@@ -130,6 +138,11 @@ def build_document(
             continue
         observation(found, f"{r.arn or r.entity_id}|internet-path")
         counts["paths_found" if found.path_found else "no_path"] += 1
+    for r in resources:
+        found = observe.unauth_ingress(r, ctx)
+        if found is not None:
+            observation(found, f"{r.arn or r.entity_id}|unauth-ingress")
+            counts["unauth_ingress" if found.path_found else "authenticated_ingress"] += 1
     for found in observe.configured_flows(resources, edges):
         src, dst = by_id.get(found.source or ""), by_id.get(found.target)
         observation(
@@ -154,8 +167,8 @@ def build_document(
                 "batch_node": {
                     "source": BATCH_SOURCE,
                     "name": title,
-                    "description": "Declarations from AWS tags, inside-out internet-path observations and configured "
-                    "flows, derived from aws_core's nodes (no AWS call).",
+                    "description": "Declarations from AWS tags, inside-out internet-path and unauth-ingress "
+                    "observations and configured flows, derived from aws_core's nodes (no AWS call).",
                     "description_json": {
                         "format": "tap.aydlette_vdr_aws.run-v0",
                         "data": {**counts, "uncovered_declared_types": dict(uncovered)},

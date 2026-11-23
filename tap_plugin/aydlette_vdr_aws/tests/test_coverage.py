@@ -49,7 +49,7 @@ def test_sources_are_on_when_aws_core_holds_a_node_and_inspector_is_unmodeled():
     assert rows["access_analyzer"]["on"] is True and rows["security_hub"]["nodes"] == 2
     assert rows["config_recorder"]["on"] is False
     assert rows["inspector"]["on"] is None and rows["inspector"]["modeled_by_aws_core"] is False
-    assert not any(s["read_by_adapter"] for s in rows.values())
+    assert [k for k, s in rows.items() if s["read_by_adapter"]] == ["security_hub"]  # its control findings
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-coverage-4")
@@ -63,3 +63,18 @@ def test_the_shipped_search_node_matches_the_runner():
     module, _, key = n["definition"]["runner_key"].partition(":")
     manifest = tomllib.loads((PKG / "tap-plugin.toml").read_text())
     assert manifest["searches"][key] == f"{module}.aydlette_aws_coverage"
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-coverage-3")
+@pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+def test_a_service_node_without_configuration_still_shows_its_source_as_on():
+    from tap_grid.services import create_node
+
+    from tap_plugin.aydlette_vdr_aws.searches.aws_coverage import aydlette_aws_coverage
+
+    made = create_node("aws_core__aws_securityhub_hub", {"name": "default"})
+    assert made.success, made.errors
+    out = aydlette_aws_coverage(None, {}, db_alias="default")  # type: ignore[arg-type]
+    sources = {s["source"]: s for s in out["info"]["aws_sources"]}
+    assert sources["security_hub"]["on"] is True and sources["security_hub"]["nodes"] == 1
+    assert sources["guardduty"]["on"] is False

@@ -54,8 +54,8 @@ SOURCES: tuple[Source, ...] = (
     Source("access_analyzer", "IAM Access Analyzer", ("access_analyzer",),
            "An AWS-computed public verdict on resource policies: a second inside-out observer.", False),
     Source("security_hub", "Security Hub", ("securityhub_hub", "securityhub_hub_v2"),
-           "One finding stream; resource criticality as a review signal for MissionCritical, never a declaration.",
-           False),
+           "Control findings, read by the aws_findings collector. Resource criticality, a review signal for "
+           "MissionCritical, is not read yet.", True),
     Source("guardduty", "GuardDuty", ("guardduty_detector",),
            "Threat findings: exploitation observed, which makes a finding LEV.", False),
     Source("inspector", "Amazon Inspector", (),

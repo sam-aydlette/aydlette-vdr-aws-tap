@@ -31,7 +31,12 @@ from tap_grid.models import BaseModel
 from ... import observe
 from ...build import build_document
 
-EDGE_TYPES = ("INVOKES_LAMBDA__aws_core", "REFERENCES_SECURITY_GROUP__aws_core", "DEPLOYS_API__aws_core")
+EDGE_TYPES = (
+    "INVOKES_LAMBDA__aws_core",
+    "REFERENCES_SECURITY_GROUP__aws_core",
+    "DEPLOYS_API__aws_core",
+    "AUTHENTICATES_VIA_USER_POOL__aws_core",
+)
 
 _SITE_STARTED = "a1f0"
 _SITE_DONE = "a1f1"

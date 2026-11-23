@@ -24,6 +24,18 @@ Internet paths (kind ``internet-path``):
 Configured flows (kind ``flow``): a CloudFront origin to its S3 bucket or API Gateway API, and an `INVOKES_LAMBDA` edge
 (API Gateway or EventBridge to Lambda). These are what make a component public-backed.
 
+Unauthenticated ingress (kind ``unauth-ingress``): can a request reach this resource without authenticating? It backs
+the method's Modified Privileges Required. Answered only for resources reached by requests the observer can see:
+
+| Resource | Unauthenticated when | Rule |
+|---|---|---|
+| API Gateway HTTP API (or a stage of one) | any route's authorization type is NONE | apigw-route-auth |
+| Lambda function | its function URL's auth type is not AWS_IAM, or an HTTP API that invokes it has a NONE route | lambda-ingress-auth |
+
+No answer when the route authorization types were not read, when a REST API invokes the function (its method
+authorization is not read), or when only AWS services invoke it: a scheduled function's input is what it fetches, which
+no ingress rule speaks to. A function's resource policy is not collected by aws_core; the evidence says so.
+
 What this observer does not see (an outside-in probe, flow telemetry, or Network Access Analyzer findings) is the job
 of other observers.
 """
@@ -251,6 +263,72 @@ def internet_path(r: Resource, ctx: dict[str, Any]) -> Found | None:
             "reachable only through the AWS API with IAM credentials; no public resource policy",
         )
     return None
+
+
+def _api_route_auth(api: Resource, ctx: dict[str, Any]) -> Found | None:
+    routes = api.fields.get("route_authorization_types")
+    if not isinstance(routes, dict) or not routes:
+        return None  # not read: no answer
+    open_ = sorted(k for k, v in routes.items() if v == "NONE")
+    listed = ", ".join(f"{k}={v}" for k, v in sorted(routes.items()))
+    text = f"HTTP API {api.name}: routes {listed}; unauthenticated: {', '.join(open_) or 'none'}"
+    if not open_ and "JWT" in routes.values():
+        # A token is a barrier only when not just anyone can get one.
+        pools = ctx.get("api_pools", {}).get(api.entity_id, [])
+        admin_only = [
+            (p.configuration.get("AdminCreateUserConfig") or {}).get("AllowAdminCreateUserOnly") for p in pools
+        ]
+        if not pools or any(a is None for a in admin_only):
+            return None  # the issuer is not a user pool on the grid, or its sign-up setting was not read: no answer
+        self_signup = sorted(p.name for p, a in zip(pools, admin_only, strict=True) if not a)
+        if self_signup:
+            text += f"; user pool {', '.join(self_signup)} lets anyone sign up for a token"
+            return Found(api.entity_id, "unauth-ingress", True, "apigw-route-auth", text)
+        text += f"; tokens from user pool {', '.join(sorted(p.name for p in pools))}, admin-only sign-up"
+    return Found(api.entity_id, "unauth-ingress", bool(open_), "apigw-route-auth", text)
+
+
+def unauth_ingress(r: Resource, ctx: dict[str, Any]) -> Found | None:
+    """Whether a request can reach this resource without authenticating, or None when no rule answers (see above)."""
+    t, f = r.entity_type, r.fields
+    if t == AWS + "apigateway_http_api":
+        return _api_route_auth(r, ctx)
+    if t == AWS + "apigateway_stage":
+        api = ctx.get("stage_api", {}).get(r.entity_id)
+        inner = (
+            _api_route_auth(api, ctx) if api is not None and api.entity_type == AWS + "apigateway_http_api" else None
+        )
+        if inner is None:
+            return None
+        return Found(r.entity_id, "unauth-ingress", inner.path_found, "apigw-route-auth", f"stage of {inner.evidence}")
+    if t != AWS + "lambda":
+        return None
+    arn = f.get("function_arn") or r.arn or ""
+    parts: list[str] = []
+    unauthenticated, by_request = False, False
+    url_auth = ctx.get("function_url_auth", {})
+    if arn in url_auth:
+        if url_auth[arn] is None:
+            return None  # a function URL whose auth type was not read: no answer
+        by_request = True
+        unauthenticated |= url_auth[arn] != "AWS_IAM"
+        parts.append(f"function URL auth_type={url_auth[arn]}")
+    for src in ctx.get("invokers", {}).get(r.entity_id, []):
+        if src.entity_type == AWS + "apigateway_http_api":
+            answer = _api_route_auth(src, ctx)
+            if answer is None:
+                return None
+            by_request = True
+            unauthenticated |= answer.path_found
+            parts.append(answer.evidence)
+        elif src.entity_type == AWS + "apigateway_rest_api":
+            return None  # REST method authorization is not read
+        else:
+            parts.append(f"{src.entity_type.removeprefix(AWS)} {src.name}: an AWS service invoke, not a request")
+    if not by_request:
+        return None
+    parts.append("the function's resource policy is not read (aws_core does not collect it)")
+    return Found(r.entity_id, "unauth-ingress", unauthenticated, "lambda-ingress-auth", "; ".join(parts))
 
 
 _S3_ORIGIN = re.compile(r"^([a-z0-9.\-]+)\.s3[.\-]")
