@@ -1,6 +1,6 @@
 # Contributing to aydlette-vdr-aws-tap
 
-This is the AWS adapter for [aydlette-vdr-tap](../aydlette-vdr-tap), the vulnerability-evidence method's TAP plugin.
+This is the AWS adapter for [aydlette-vdr-tap](https://github.com/sam-aydlette/aydlette-vdr-tap), the vulnerability-evidence method's TAP plugin.
 [`specs/spec-aydlette-vdr-aws-v0.md`](specs/spec-aydlette-vdr-aws-v0.md) specifies what the adapter does. The method, and
 the paper requirements the adapter serves, are in the core repository's spec.
 

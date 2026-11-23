@@ -1,6 +1,6 @@
 # aydlette-vdr-aws-tap
 
-The AWS adapter for [aydlette-vdr-tap](../aydlette-vdr-tap), which implements the method in
+The AWS adapter for [aydlette-vdr-tap](https://github.com/sam-aydlette/aydlette-vdr-tap), which implements the method in
 [Vulnerability Evidence as a Product](https://samaydlette.com/research/vulnerability-evidence.html). The core holds the
 method and is vendor-neutral. This plugin is the prescriptive part for AWS: it says which tags to set, and turns
 aws_core's facts into the core's declarations and observations.
@@ -15,6 +15,8 @@ day) fails G7.
 
 * `aydlette_vdr_aws:aws_findings` turns the Security Hub control findings aws_core holds into the findings the method
   reads. It also reads only the grid. See [Findings](#4-findings).
+
+A collector added by an upgrade appears in a running session only after `manage.py reconcile_collectors`.
 
 The method evaluates `compliance_core` findings. Without a source of those it returns no rows: on AWS that is this
 collector for Security Hub controls, and aws_core's own Inspector projection for CVEs.
@@ -157,6 +159,15 @@ The Search `aydlette-aws-coverage` adds what only the AWS side knows to aydlette
 ## Specification and contributing
 
 [`specs/spec-aydlette-vdr-aws-v0.md`](specs/spec-aydlette-vdr-aws-v0.md) maps every requirement to the code and the test that proves it. [`CONTRIBUTING.md`](CONTRIBUTING.md) defines when a change, a release and the method are done.
+
+## Known validator failure
+
+`validate_plugin --repo --strict` fails one check on this repository, "Third-party dependencies are pinned to exact
+versions". TAP exempts a dependency on another plugin from the exact-pin rule only when the CI record installs it from
+the `unified-systems-com` organization, and this plugin depends on
+[aydlette-vdr-tap](https://github.com/sam-aydlette/aydlette-vdr-tap), which is published elsewhere. The CI record will
+pin that dependency by commit once its repository exists, so nothing floats. The check will pass once TAP accepts
+plugin dependencies from other owners.
 
 ## How this was made
 
