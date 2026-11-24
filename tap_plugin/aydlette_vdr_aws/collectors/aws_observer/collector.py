@@ -54,7 +54,13 @@ def _arn(row: Any, cfg: dict[str, Any]) -> str | None:
 
 
 def load_resources(*, db_alias: str = "default") -> tuple[list[observe.Resource], list[observe.Edge]]:
-    """Every aws_core node with its fields, configuration and tags, and the aws_core edges the rules read."""
+    """Every aws_core node with its fields, configuration and tags, and the aws_core edges the rules read.
+
+    Only types with a `configuration` field are loaded. The rules decide from a resource's settings, so a type
+    without them could never be answered, and loading it would only inflate the count of resources no rule covers. A
+    service's own marker node (a Security Hub hub, a Config recorder) is such a type, which is why the coverage Search
+    counts nodes itself instead of counting these. The edge list is closed for the same reason as the rules: each edge
+    type here is one a rule reads, so adding a rule that follows a new relationship means adding its edge here."""
     scope = read_scope.DEFAULT_SCOPE
     out: list[observe.Resource] = []
     for model in apps.get_app_config("aws_core").get_models():

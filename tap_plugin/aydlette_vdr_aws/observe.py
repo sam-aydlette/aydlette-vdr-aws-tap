@@ -118,7 +118,12 @@ def _policy_docs(cfg: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def public_statements(cfg: dict[str, Any]) -> list[str]:
-    """The Sids (or indexes) of Allow statements that grant any principal with no condition."""
+    """The Sids (or indexes) of Allow statements that grant any principal with no condition.
+
+    A statement with any Condition is not counted. The observer does not evaluate conditions: the usual ones
+    (aws:SourceArn, aws:SourceAccount) are what keeps a service-to-service grant private, and counting them would call
+    every CloudFront-fed bucket public. The cost is that a condition which restricts nothing is missed here. The
+    outside-in probe is the check on that, for the resources it can address by hostname."""
     out = []
     for doc in _policy_docs(cfg):
         statements = doc.get("Statement")
@@ -146,6 +151,8 @@ def _open_to_internet(sg_cfg: dict[str, Any]) -> list[str]:
 def internet_path(r: Resource, ctx: dict[str, Any]) -> Found | None:
     """The answer for one resource, or None when no rule covers its type."""
     t, cfg, f = r.entity_type, r.configuration or {}, r.fields
+    # The policy check runs before any type rule: a public resource policy opens a path whatever the type's own
+    # settings say, including for the NO_PUBLIC_ENDPOINT types at the bottom.
     public_policy = public_statements(cfg)
     if public_policy:
         return Found(
@@ -194,6 +201,9 @@ def internet_path(r: Resource, ctx: dict[str, Any]) -> Found | None:
             f"function URL {f.get('function_url')} auth_type={f.get('auth_type')}",
         )
     if t == AWS + "lambda":
+        # A function behind an API has no path of its own: the request lands on the API. This rule answers "direct",
+        # and the invoking API shows up as a flow observation instead. That is what public-backed means: reached
+        # through a front door, with no direct path.
         url = ctx.get("function_urls", {}).get(f.get("function_arn") or r.arn or "")
         if url:
             return Found(r.entity_id, "internet-path", True, "lambda-url-or-invoker", f"function URL {url}")
@@ -305,6 +315,8 @@ def unauth_ingress(r: Resource, ctx: dict[str, Any]) -> Found | None:
         return None
     arn = f.get("function_arn") or r.arn or ""
     parts: list[str] = []
+    # One unauthenticated way in is enough, so the answers are OR-ed. `by_request` records that at least one way in is a
+    # request the observer can read the authorization of; without one there is nothing to answer about.
     unauthenticated, by_request = False, False
     url_auth = ctx.get("function_url_auth", {})
     if arn in url_auth:

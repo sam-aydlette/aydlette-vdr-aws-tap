@@ -110,7 +110,13 @@ def _get(tags: dict[str, str], key: str, prefix: str) -> str | None:
 
 
 def declares(tags: dict[str, str] | None, prefix: str = "") -> bool:
-    """Whether a resource's tags make it a declared component."""
+    """Whether a resource's tags make it a declared component.
+
+    One key is enough, on purpose. A resource that carries part of the schema has been claimed by someone, so it gets a
+    declaration, and whatever is missing or malformed shows as a G5 failure the owner can fix. Requiring the full set
+    here would leave a half-tagged resource undeclared, and its findings would then read as unresolved with no hint of
+    which tag is missing. A resource with none of the keys is left alone: the method never invents a declaration
+    (REQ-IRV-1), so its findings take the worst case until someone declares it."""
     t = tags or {}
     return any(prefix + k in t for k in DECLARING_KEYS)
 

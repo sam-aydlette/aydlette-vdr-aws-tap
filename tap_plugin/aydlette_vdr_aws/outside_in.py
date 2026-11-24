@@ -175,7 +175,12 @@ def probe(target: Target, timeout: float = TIMEOUT_SECONDS) -> Reply:
 
 
 def verdict(target: Target, reply: Reply) -> bool | None:
-    """True: a path. False: no path. None: no answer (the probe failed)."""
+    """True: a path. False: no path. None: no answer (the probe failed).
+
+    Any HTTP response is a path, a 401 or 404 included: the question is whether a request arrives, not whether it is
+    let in, and a vulnerability in whatever answered is reachable either way. The two exceptions are replies that come
+    from AWS's shared front door and not from the resource: S3's AccessDenied and execute-api's Forbidden. Reading those
+    as a path would call every private bucket reachable."""
     if reply.status is not None:
         if target.kind == "s3" and reply.status == 403 and b"AccessDenied" in reply.body:
             return False
@@ -212,6 +217,8 @@ def observe_all(
         per.setdefault(t.entity_id, []).append((t, reply, verdict(t, reply)))
     found: list[Found] = []
     unanswered: list[str] = []
+    # One reachable hostname makes the resource reachable. "No path" needs every hostname to say no: a hostname that
+    # did not answer might be the open one, so the resource stays unanswered and nothing is lowered on it.
     for eid, results in per.items():
         evidence = "; ".join(_describe(t, r) for t, r, _ in results)
         if any(v is True for *_, v in results):

@@ -46,6 +46,12 @@ def build_document(
         d = tags.parse(r.tags, prefix, r.entity_type)
         parsed[r.entity_id] = d
         groups[d.component or r.arn or r.entity_id].append(r)
+    # Where the resources of one component disagree, each field takes the answer that cannot lower a rating. An intent or
+    # data class they disagree on is left empty, so the declaration fails G5 and its findings stay worst case: picking
+    # one member's value would be the adapter guessing, and a wrong "internal" is the one guess that lengthens a deadline. Mission
+    # Critical is true if any member says so, and the scope is single-agency only if every member says so. Tag problems
+    # and the notes on what was read from a legacy tag go into the declaration's note, so a reader of the grid sees why a
+    # field is empty without rerunning the parser.
     for key, members in sorted(groups.items()):
         ds = [parsed[m.entity_id] for m in members]
         first = ds[0]

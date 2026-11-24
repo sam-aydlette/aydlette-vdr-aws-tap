@@ -77,6 +77,9 @@ def build_findings(
         if not fid or row.get("product_name") != PRODUCT:
             counts["skipped_other_product"] += 1
             continue
+        # Resolved findings are written too, under the same key as when they were open. That is how a finding closes:
+        # the rerun updates the node it wrote before, and the node's history shows when the control started passing.
+        # Writing only open ones would leave a fixed finding open on the grid for good.
         opened = is_open(row)
         key = {"source": SOURCE, "source_key": fid[:512]}
         name = str(row.get("title") or fid)[:255]
@@ -97,6 +100,9 @@ def build_findings(
         })  # fmt: skip
         to_finding = {"to_key": {"entity_type": FINDING, "key": key}}
         from_finding = {"from_key": {"entity_type": FINDING, "key": key}}
+        # The carrier is whatever aws_core linked the finding to, and nothing else. A finding whose resource is not on
+        # the grid (an API route, say) gets no carrier and is rated worst case; matching it to a likely parent by name
+        # would attach that parent's declaration, and its reductions, to a finding nobody showed belongs there.
         carriers = sorted(set(concerns.get(str(row.get("entity_id")), ())))
         for carrier in carriers:
             edge(CARRIES, {"from_entity_id": carrier, **to_finding}, {})
@@ -109,6 +115,8 @@ def build_findings(
                     "node": {"vuln_id": vid},
                 })  # fmt: skip
             edge(CONCERNS, {**from_finding, "to_key": {"entity_type": VULNERABILITY, "key": {"vuln_id": vid}}}, {})
+        # The severity goes on the method's own facts node, not on the finding: the finding is compliance_core's type
+        # and every method reads it, while a scanner's severity word is one input this method chooses to use for impact.
         if row.get("severity_label"):
             facts_key = {"source": SOURCE, "facts_key": fid[:512]}
             nodes.append({
