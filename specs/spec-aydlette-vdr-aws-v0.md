@@ -243,7 +243,7 @@ AWS-native findings reach the method through `compliance_core`. The collector `a
 
 #### Implementation
 
-`findings.py` (`build_findings`); `collectors/aws_findings/`.
+`findings.py` (`build_findings`); `collectors/aws_findings/`. The end-to-end scenario on simulated Inspector and Security Hub responses is `tests/aws_scanner_grid.py` and `tests/test_grid_scanners.py`, with data in `tests/fixtures/scanners/`: the responses and the step that stores them as aws_core nodes are simulated, and the observer, aws_core's projection, the converter, vuln_mosaic's enrichment and the method are the shipped code. vuln_mosaic is not a dependency, so those tests skip in this plugin's own CI record and run in a session that composes it.
 
 #### Acceptance Criteria
 
@@ -255,6 +255,10 @@ AWS-native findings reach the method through `compliance_core`. The collector `a
 | req-aydlette-vdr-aws-findings-4 | A failed, active control is an open finding | Implemented | REQ-SRC-1: FAILED, ACTIVE and not RESOLVED is open; anything else is resolved; SUPPRESSED stays open; other products' findings are skipped. | `test_a_failed_active_control_is_open_and_anything_else_is_resolved`, `test_findings_forwarded_from_other_products_are_skipped` |
 | req-aydlette-vdr-aws-findings-5 | A finding keeps its resources, control, severity and detection time | Implemented | REQ-SRC-1: one carrier edge per concerned resource, one vulnerability record per control, the severity label as finding facts, and Security Hub's first-observed time. | `test_a_finding_keeps_its_resources_control_severity_and_detection_time`, `test_a_finding_with_no_control_or_severity_gets_no_record_or_facts` |
 | req-aydlette-vdr-aws-findings-6 | The method rates a converted finding on a grid | Implemented | Read from aws_core's nodes and imported, an open finding on a declared resource is resolved and rated; one on an undeclared resource is the worst case; a passing control is no row. | `test_a_security_hub_finding_on_a_grid_is_rated_by_the_method` |
+| req-aydlette-vdr-aws-findings-7 | Both AWS sources reach the method, each finding once | Implemented | REQ-SRC-1: From simulated Inspector and Security Hub responses, every active Inspector finding and every failed control is one rated row; closed and passing ones are resolved; a control suppressed in Security Hub stays open; an Inspector finding forwarded into Security Hub is not counted a second time. | `test_both_aws_sources_reach_the_method_and_a_forwarded_finding_is_counted_once` (grid) |
+| req-aydlette-vdr-aws-findings-8 | Tags and settings lower an Inspector finding | Implemented | REQ-LEV-1: A network CVE in a function tagged reachable, behind an HTTP API whose only route takes a JWT from an admin-only user pool, with the flow declared by `ReceivesFrom`: the observer and reconciliation back authenticated ingress with no hand-written declaration or observation, the vector takes Modified Privileges Required Low, and a low prediction makes the finding NLEV with the longer deadline. | `test_tags_and_settings_alone_lower_an_inspector_finding_behind_an_authenticated_api` (grid) |
+| req-aydlette-vdr-aws-findings-9 | A known-exploited flaw stays urgent | Implemented | REQ-LEV-1: A known-exploited CVE in a function declared internal with its perimeter backed is not reachable and takes Modified Attack Vector Adjacent, and is still LEV with KEV's due date and a failing G1. | `test_a_known_exploited_flaw_stays_urgent_on_an_internal_function` (grid) |
+| req-aydlette-vdr-aws-findings-10 | No declared resource is the worst case from either source | Implemented | REQ-SRC-1: An Inspector finding on an untagged function and a control finding on the account are unresolved, reachable and rated at the fail-safe classification; the CVE's prediction still decides its exploitability, and the control has nothing to read. | `test_findings_with_no_declared_resource_take_the_worst_case_from_either_source` (grid) |
 
 ## Future
 

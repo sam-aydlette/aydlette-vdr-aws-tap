@@ -1,0 +1,323 @@
+{
+ "Findings": [
+  {
+   "SchemaVersion": "2018-10-08",
+   "Id": "arn:aws:securityhub:us-east-2:111122223333:security-control/Lambda.2/finding/00000001-0000-4000-8000-000000000000",
+   "ProductArn": "arn:aws:securityhub:us-east-2::product/aws/securityhub",
+   "ProductName": "Security Hub",
+   "CompanyName": "AWS",
+   "Region": "us-east-2",
+   "GeneratorId": "security-control/Lambda.2",
+   "AwsAccountId": "111122223333",
+   "Types": [
+    "Software and Configuration Checks/Industry and Regulatory Standards"
+   ],
+   "FirstObservedAt": "2026-11-12T09:00:00.000Z",
+   "LastObservedAt": "2026-11-20T06:00:00.000Z",
+   "CreatedAt": "2026-11-12T09:00:00.000Z",
+   "UpdatedAt": "2026-11-20T06:00:00.000Z",
+   "Severity": {
+    "Label": "MEDIUM",
+    "Normalized": 40,
+    "Original": "MEDIUM"
+   },
+   "Title": "Lambda functions should use supported runtimes",
+   "Description": "This control checks: Lambda functions should use supported runtimes.",
+   "Remediation": {
+    "Recommendation": {
+     "Text": "For information on how to correct this issue, consult the AWS Security Hub controls documentation.",
+     "Url": "https://docs.aws.amazon.com/console/securityhub/Lambda.2/remediation"
+    }
+   },
+   "ProductFields": {
+    "aws/securityhub/ProductName": "Security Hub",
+    "aws/securityhub/CompanyName": "AWS"
+   },
+   "Resources": [
+    {
+     "Type": "AwsLambdaFunction",
+     "Id": "arn:aws:lambda:us-east-2:111122223333:function:fixture-orders-api",
+     "Partition": "aws",
+     "Region": "us-east-2"
+    }
+   ],
+   "Compliance": {
+    "Status": "FAILED",
+    "SecurityControlId": "Lambda.2",
+    "AssociatedStandards": [
+     {
+      "StandardsId": "standards/aws-foundational-security-best-practices/v/1.0.0"
+     }
+    ]
+   },
+   "WorkflowState": "NEW",
+   "Workflow": {
+    "Status": "NEW"
+   },
+   "RecordState": "ACTIVE",
+   "FindingProviderFields": {
+    "Severity": {
+     "Label": "MEDIUM",
+     "Original": "MEDIUM"
+    },
+    "Types": [
+     "Software and Configuration Checks/Industry and Regulatory Standards"
+    ]
+   }
+  },
+  {
+   "SchemaVersion": "2018-10-08",
+   "Id": "arn:aws:securityhub:us-east-2:111122223333:security-control/S3.17/finding/00000002-0000-4000-8000-000000000000",
+   "ProductArn": "arn:aws:securityhub:us-east-2::product/aws/securityhub",
+   "ProductName": "Security Hub",
+   "CompanyName": "AWS",
+   "Region": "us-east-2",
+   "GeneratorId": "security-control/S3.17",
+   "AwsAccountId": "111122223333",
+   "Types": [
+    "Software and Configuration Checks/Industry and Regulatory Standards"
+   ],
+   "FirstObservedAt": "2026-10-21T09:00:00.000Z",
+   "LastObservedAt": "2026-11-20T06:00:00.000Z",
+   "CreatedAt": "2026-10-21T09:00:00.000Z",
+   "UpdatedAt": "2026-11-20T06:00:00.000Z",
+   "Severity": {
+    "Label": "MEDIUM",
+    "Normalized": 40,
+    "Original": "MEDIUM"
+   },
+   "Title": "S3 general purpose buckets should be encrypted at rest with AWS KMS keys",
+   "Description": "This control checks: S3 general purpose buckets should be encrypted at rest with AWS KMS keys.",
+   "Remediation": {
+    "Recommendation": {
+     "Text": "For information on how to correct this issue, consult the AWS Security Hub controls documentation.",
+     "Url": "https://docs.aws.amazon.com/console/securityhub/S3.17/remediation"
+    }
+   },
+   "ProductFields": {
+    "aws/securityhub/ProductName": "Security Hub",
+    "aws/securityhub/CompanyName": "AWS"
+   },
+   "Resources": [
+    {
+     "Type": "AwsS3Bucket",
+     "Id": "arn:aws:s3:::fixture-orders-archive",
+     "Partition": "aws",
+     "Region": "us-east-2"
+    }
+   ],
+   "Compliance": {
+    "Status": "FAILED",
+    "SecurityControlId": "S3.17",
+    "AssociatedStandards": [
+     {
+      "StandardsId": "standards/aws-foundational-security-best-practices/v/1.0.0"
+     }
+    ]
+   },
+   "WorkflowState": "NEW",
+   "Workflow": {
+    "Status": "SUPPRESSED"
+   },
+   "RecordState": "ACTIVE",
+   "FindingProviderFields": {
+    "Severity": {
+     "Label": "MEDIUM",
+     "Original": "MEDIUM"
+    },
+    "Types": [
+     "Software and Configuration Checks/Industry and Regulatory Standards"
+    ]
+   }
+  },
+  {
+   "SchemaVersion": "2018-10-08",
+   "Id": "arn:aws:securityhub:us-east-2:111122223333:security-control/S3.8/finding/00000003-0000-4000-8000-000000000000",
+   "ProductArn": "arn:aws:securityhub:us-east-2::product/aws/securityhub",
+   "ProductName": "Security Hub",
+   "CompanyName": "AWS",
+   "Region": "us-east-2",
+   "GeneratorId": "security-control/S3.8",
+   "AwsAccountId": "111122223333",
+   "Types": [
+    "Software and Configuration Checks/Industry and Regulatory Standards"
+   ],
+   "FirstObservedAt": "2026-10-21T09:00:00.000Z",
+   "LastObservedAt": "2026-11-20T06:00:00.000Z",
+   "CreatedAt": "2026-10-21T09:00:00.000Z",
+   "UpdatedAt": "2026-11-20T06:00:00.000Z",
+   "Severity": {
+    "Label": "HIGH",
+    "Normalized": 70,
+    "Original": "HIGH"
+   },
+   "Title": "S3 general purpose buckets should block public access",
+   "Description": "This control checks: S3 general purpose buckets should block public access.",
+   "Remediation": {
+    "Recommendation": {
+     "Text": "For information on how to correct this issue, consult the AWS Security Hub controls documentation.",
+     "Url": "https://docs.aws.amazon.com/console/securityhub/S3.8/remediation"
+    }
+   },
+   "ProductFields": {
+    "aws/securityhub/ProductName": "Security Hub",
+    "aws/securityhub/CompanyName": "AWS"
+   },
+   "Resources": [
+    {
+     "Type": "AwsS3Bucket",
+     "Id": "arn:aws:s3:::fixture-orders-archive",
+     "Partition": "aws",
+     "Region": "us-east-2"
+    }
+   ],
+   "Compliance": {
+    "Status": "PASSED",
+    "SecurityControlId": "S3.8",
+    "AssociatedStandards": [
+     {
+      "StandardsId": "standards/aws-foundational-security-best-practices/v/1.0.0"
+     }
+    ]
+   },
+   "WorkflowState": "NEW",
+   "Workflow": {
+    "Status": "RESOLVED"
+   },
+   "RecordState": "ACTIVE",
+   "FindingProviderFields": {
+    "Severity": {
+     "Label": "HIGH",
+     "Original": "HIGH"
+    },
+    "Types": [
+     "Software and Configuration Checks/Industry and Regulatory Standards"
+    ]
+   }
+  },
+  {
+   "SchemaVersion": "2018-10-08",
+   "Id": "arn:aws:securityhub:us-east-2:111122223333:security-control/IAM.6/finding/00000004-0000-4000-8000-000000000000",
+   "ProductArn": "arn:aws:securityhub:us-east-2::product/aws/securityhub",
+   "ProductName": "Security Hub",
+   "CompanyName": "AWS",
+   "Region": "us-east-2",
+   "GeneratorId": "security-control/IAM.6",
+   "AwsAccountId": "111122223333",
+   "Types": [
+    "Software and Configuration Checks/Industry and Regulatory Standards"
+   ],
+   "FirstObservedAt": "2026-11-18T09:00:00.000Z",
+   "LastObservedAt": "2026-11-20T06:00:00.000Z",
+   "CreatedAt": "2026-11-18T09:00:00.000Z",
+   "UpdatedAt": "2026-11-20T06:00:00.000Z",
+   "Severity": {
+    "Label": "CRITICAL",
+    "Normalized": 90,
+    "Original": "CRITICAL"
+   },
+   "Title": "Hardware MFA should be enabled for the root user",
+   "Description": "This control checks: Hardware MFA should be enabled for the root user.",
+   "Remediation": {
+    "Recommendation": {
+     "Text": "For information on how to correct this issue, consult the AWS Security Hub controls documentation.",
+     "Url": "https://docs.aws.amazon.com/console/securityhub/IAM.6/remediation"
+    }
+   },
+   "ProductFields": {
+    "aws/securityhub/ProductName": "Security Hub",
+    "aws/securityhub/CompanyName": "AWS"
+   },
+   "Resources": [
+    {
+     "Type": "AwsAccount",
+     "Id": "AWS::::Account:111122223333",
+     "Partition": "aws",
+     "Region": "us-east-2"
+    }
+   ],
+   "Compliance": {
+    "Status": "FAILED",
+    "SecurityControlId": "IAM.6",
+    "AssociatedStandards": [
+     {
+      "StandardsId": "standards/aws-foundational-security-best-practices/v/1.0.0"
+     }
+    ]
+   },
+   "WorkflowState": "NEW",
+   "Workflow": {
+    "Status": "NEW"
+   },
+   "RecordState": "ACTIVE",
+   "FindingProviderFields": {
+    "Severity": {
+     "Label": "CRITICAL",
+     "Original": "CRITICAL"
+    },
+    "Types": [
+     "Software and Configuration Checks/Industry and Regulatory Standards"
+    ]
+   }
+  },
+  {
+   "SchemaVersion": "2018-10-08",
+   "Id": "arn:aws:inspector2:us-east-2:111122223333:finding/00000000000000000000000000000001",
+   "ProductArn": "arn:aws:securityhub:us-east-2::product/aws/inspector",
+   "ProductName": "Inspector",
+   "CompanyName": "Amazon",
+   "Region": "us-east-2",
+   "GeneratorId": "AWSInspector",
+   "AwsAccountId": "111122223333",
+   "Types": [
+    "Software and Configuration Checks/Vulnerabilities/CVE"
+   ],
+   "FirstObservedAt": "2026-11-10T08:15:00.000Z",
+   "LastObservedAt": "2026-11-20T06:00:00.000Z",
+   "CreatedAt": "2026-11-10T08:15:00.000Z",
+   "UpdatedAt": "2026-11-20T06:00:00.000Z",
+   "Severity": {
+    "Label": "HIGH",
+    "Normalized": 70
+   },
+   "Title": "CVE-2019-9514 - golang.org/x/net",
+   "Description": "CVE-2019-9514 affects golang.org/x/net 0.0.0-20190620.",
+   "Resources": [
+    {
+     "Type": "AwsLambdaFunction",
+     "Id": "arn:aws:lambda:us-east-2:111122223333:function:fixture-orders-api:$LATEST",
+     "Partition": "aws",
+     "Region": "us-east-2"
+    }
+   ],
+   "Vulnerabilities": [
+    {
+     "Id": "CVE-2019-9514",
+     "FixAvailable": "YES",
+     "ExploitAvailable": "NO",
+     "Cvss": [
+      {
+       "BaseScore": 7.5,
+       "BaseVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+       "Version": "3.1",
+       "Source": "NVD"
+      }
+     ],
+     "VulnerablePackages": [
+      {
+       "Name": "golang.org/x/net",
+       "Version": "0.0.0-20190620",
+       "FixedInVersion": "0.0.0-20190813",
+       "PackageManager": "GENERIC"
+      }
+     ]
+    }
+   ],
+   "WorkflowState": "NEW",
+   "Workflow": {
+    "Status": "NEW"
+   },
+   "RecordState": "ACTIVE"
+  }
+ ]
+}

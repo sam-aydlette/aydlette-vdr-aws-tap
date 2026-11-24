@@ -1,0 +1,336 @@
+{
+ "findings": [
+  {
+   "awsAccountId": "111122223333",
+   "description": "CVE-2019-9514 affects golang.org/x/net 0.0.0-20190620.",
+   "epss": {
+    "score": 0.0
+   },
+   "exploitAvailable": "NO",
+   "findingArn": "arn:aws:inspector2:us-east-2:111122223333:finding/00000000000000000000000000000001",
+   "firstObservedAt": "2026-11-10T08:15:00+00:00",
+   "fixAvailable": "YES",
+   "inspectorScore": 7.5,
+   "inspectorScoreDetails": {
+    "adjustedCvss": {
+     "adjustments": [],
+     "cvssSource": "NVD",
+     "score": 7.5,
+     "scoreSource": "NVD",
+     "scoringVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+     "version": "3.1"
+    }
+   },
+   "lastObservedAt": "2026-11-20T06:00:00+00:00",
+   "packageVulnerabilityDetails": {
+    "cvss": [
+     {
+      "baseScore": 7.5,
+      "scoringVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+      "source": "NVD",
+      "version": "3.1"
+     }
+    ],
+    "referenceUrls": [
+     "https://nvd.nist.gov/vuln/detail/CVE-2019-9514"
+    ],
+    "relatedVulnerabilities": [],
+    "source": "NVD",
+    "sourceUrl": "https://nvd.nist.gov/vuln/detail/CVE-2019-9514",
+    "vendorSeverity": "HIGH",
+    "vulnerabilityId": "CVE-2019-9514",
+    "vulnerablePackages": [
+     {
+      "arch": "",
+      "epoch": 0,
+      "filePath": "var/task/net",
+      "fixedInVersion": "0.0.0-20190813",
+      "name": "golang.org/x/net",
+      "packageManager": "GENERIC",
+      "version": "0.0.0-20190620"
+     }
+    ]
+   },
+   "remediation": {
+    "recommendation": {
+     "text": "None Provided"
+    }
+   },
+   "resources": [
+    {
+     "details": {
+      "awsLambdaFunction": {
+       "architectures": [
+        "X86_64"
+       ],
+       "codeSha256": "fixture",
+       "executionRoleArn": "arn:aws:iam::111122223333:role/fixture-orders-api",
+       "functionName": "fixture-orders-api",
+       "packageType": "ZIP",
+       "runtime": "PROVIDED_AL2023",
+       "version": "$LATEST"
+      }
+     },
+     "id": "arn:aws:lambda:us-east-2:111122223333:function:fixture-orders-api:$LATEST",
+     "partition": "aws",
+     "region": "us-east-2",
+     "type": "AWS_LAMBDA_FUNCTION"
+    }
+   ],
+   "severity": "HIGH",
+   "status": "ACTIVE",
+   "title": "CVE-2019-9514 - golang.org/x/net",
+   "type": "PACKAGE_VULNERABILITY",
+   "updatedAt": "2026-11-20T06:00:00+00:00"
+  },
+  {
+   "awsAccountId": "111122223333",
+   "description": "CVE-2021-44228 affects org.apache.logging.log4j:log4j-core 2.14.1.",
+   "epss": {
+    "score": 0.0
+   },
+   "exploitAvailable": "YES",
+   "findingArn": "arn:aws:inspector2:us-east-2:111122223333:finding/00000000000000000000000000000002",
+   "firstObservedAt": "2026-11-06T08:15:00+00:00",
+   "fixAvailable": "YES",
+   "inspectorScore": 10.0,
+   "inspectorScoreDetails": {
+    "adjustedCvss": {
+     "adjustments": [],
+     "cvssSource": "NVD",
+     "score": 10.0,
+     "scoreSource": "NVD",
+     "scoringVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+     "version": "3.1"
+    }
+   },
+   "lastObservedAt": "2026-11-20T06:00:00+00:00",
+   "packageVulnerabilityDetails": {
+    "cvss": [
+     {
+      "baseScore": 10.0,
+      "scoringVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+      "source": "NVD",
+      "version": "3.1"
+     }
+    ],
+    "referenceUrls": [
+     "https://nvd.nist.gov/vuln/detail/CVE-2021-44228"
+    ],
+    "relatedVulnerabilities": [],
+    "source": "NVD",
+    "sourceUrl": "https://nvd.nist.gov/vuln/detail/CVE-2021-44228",
+    "vendorSeverity": "CRITICAL",
+    "vulnerabilityId": "CVE-2021-44228",
+    "vulnerablePackages": [
+     {
+      "arch": "",
+      "epoch": 0,
+      "filePath": "var/task/org.apache.logging.log4j:log4j-core",
+      "fixedInVersion": "2.15.0",
+      "name": "org.apache.logging.log4j:log4j-core",
+      "packageManager": "GENERIC",
+      "version": "2.14.1"
+     }
+    ]
+   },
+   "remediation": {
+    "recommendation": {
+     "text": "None Provided"
+    }
+   },
+   "resources": [
+    {
+     "details": {
+      "awsLambdaFunction": {
+       "architectures": [
+        "X86_64"
+       ],
+       "codeSha256": "fixture",
+       "executionRoleArn": "arn:aws:iam::111122223333:role/fixture-nightly-report",
+       "functionName": "fixture-nightly-report",
+       "packageType": "ZIP",
+       "runtime": "PROVIDED_AL2023",
+       "version": "$LATEST"
+      }
+     },
+     "id": "arn:aws:lambda:us-east-2:111122223333:function:fixture-nightly-report:$LATEST",
+     "partition": "aws",
+     "region": "us-east-2",
+     "type": "AWS_LAMBDA_FUNCTION"
+    }
+   ],
+   "severity": "CRITICAL",
+   "status": "ACTIVE",
+   "title": "CVE-2021-44228 - org.apache.logging.log4j:log4j-core",
+   "type": "PACKAGE_VULNERABILITY",
+   "updatedAt": "2026-11-20T06:00:00+00:00"
+  },
+  {
+   "awsAccountId": "111122223333",
+   "description": "CVE-2022-0179 affects snipe/snipe-it 5.3.7.",
+   "epss": {
+    "score": 0.0
+   },
+   "exploitAvailable": "NO",
+   "findingArn": "arn:aws:inspector2:us-east-2:111122223333:finding/00000000000000000000000000000003",
+   "firstObservedAt": "2026-11-13T08:15:00+00:00",
+   "fixAvailable": "YES",
+   "inspectorScore": 6.3,
+   "inspectorScoreDetails": {
+    "adjustedCvss": {
+     "adjustments": [],
+     "cvssSource": "NVD",
+     "score": 6.3,
+     "scoreSource": "NVD",
+     "scoringVector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:L",
+     "version": "3.1"
+    }
+   },
+   "lastObservedAt": "2026-11-20T06:00:00+00:00",
+   "packageVulnerabilityDetails": {
+    "cvss": [
+     {
+      "baseScore": 6.3,
+      "scoringVector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:L",
+      "source": "NVD",
+      "version": "3.1"
+     }
+    ],
+    "referenceUrls": [
+     "https://nvd.nist.gov/vuln/detail/CVE-2022-0179"
+    ],
+    "relatedVulnerabilities": [],
+    "source": "NVD",
+    "sourceUrl": "https://nvd.nist.gov/vuln/detail/CVE-2022-0179",
+    "vendorSeverity": "MEDIUM",
+    "vulnerabilityId": "CVE-2022-0179",
+    "vulnerablePackages": [
+     {
+      "arch": "",
+      "epoch": 0,
+      "filePath": "var/task/snipe-it",
+      "fixedInVersion": "5.3.8",
+      "name": "snipe/snipe-it",
+      "packageManager": "GENERIC",
+      "version": "5.3.7"
+     }
+    ]
+   },
+   "remediation": {
+    "recommendation": {
+     "text": "None Provided"
+    }
+   },
+   "resources": [
+    {
+     "details": {
+      "awsLambdaFunction": {
+       "architectures": [
+        "X86_64"
+       ],
+       "codeSha256": "fixture",
+       "executionRoleArn": "arn:aws:iam::111122223333:role/fixture-untagged-fn",
+       "functionName": "fixture-untagged-fn",
+       "packageType": "ZIP",
+       "runtime": "PROVIDED_AL2023",
+       "version": "$LATEST"
+      }
+     },
+     "id": "arn:aws:lambda:us-east-2:111122223333:function:fixture-untagged-fn:$LATEST",
+     "partition": "aws",
+     "region": "us-east-2",
+     "type": "AWS_LAMBDA_FUNCTION"
+    }
+   ],
+   "severity": "MEDIUM",
+   "status": "ACTIVE",
+   "title": "CVE-2022-0179 - snipe/snipe-it",
+   "type": "PACKAGE_VULNERABILITY",
+   "updatedAt": "2026-11-20T06:00:00+00:00"
+  },
+  {
+   "awsAccountId": "111122223333",
+   "description": "CVE-2021-44228 affects org.apache.logging.log4j:log4j-core 2.14.1.",
+   "epss": {
+    "score": 0.0
+   },
+   "exploitAvailable": "YES",
+   "findingArn": "arn:aws:inspector2:us-east-2:111122223333:finding/00000000000000000000000000000004",
+   "firstObservedAt": "2026-09-02T08:15:00+00:00",
+   "fixAvailable": "YES",
+   "inspectorScore": 10.0,
+   "inspectorScoreDetails": {
+    "adjustedCvss": {
+     "adjustments": [],
+     "cvssSource": "NVD",
+     "score": 10.0,
+     "scoreSource": "NVD",
+     "scoringVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+     "version": "3.1"
+    }
+   },
+   "lastObservedAt": "2026-11-20T06:00:00+00:00",
+   "packageVulnerabilityDetails": {
+    "cvss": [
+     {
+      "baseScore": 10.0,
+      "scoringVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+      "source": "NVD",
+      "version": "3.1"
+     }
+    ],
+    "referenceUrls": [
+     "https://nvd.nist.gov/vuln/detail/CVE-2021-44228"
+    ],
+    "relatedVulnerabilities": [],
+    "source": "NVD",
+    "sourceUrl": "https://nvd.nist.gov/vuln/detail/CVE-2021-44228",
+    "vendorSeverity": "CRITICAL",
+    "vulnerabilityId": "CVE-2021-44228",
+    "vulnerablePackages": [
+     {
+      "arch": "",
+      "epoch": 0,
+      "filePath": "var/task/org.apache.logging.log4j:log4j-core",
+      "fixedInVersion": "2.15.0",
+      "name": "org.apache.logging.log4j:log4j-core",
+      "packageManager": "GENERIC",
+      "version": "2.14.1"
+     }
+    ]
+   },
+   "remediation": {
+    "recommendation": {
+     "text": "None Provided"
+    }
+   },
+   "resources": [
+    {
+     "details": {
+      "awsLambdaFunction": {
+       "architectures": [
+        "X86_64"
+       ],
+       "codeSha256": "fixture",
+       "executionRoleArn": "arn:aws:iam::111122223333:role/fixture-orders-api",
+       "functionName": "fixture-orders-api",
+       "packageType": "ZIP",
+       "runtime": "PROVIDED_AL2023",
+       "version": "$LATEST"
+      }
+     },
+     "id": "arn:aws:lambda:us-east-2:111122223333:function:fixture-orders-api:$LATEST",
+     "partition": "aws",
+     "region": "us-east-2",
+     "type": "AWS_LAMBDA_FUNCTION"
+    }
+   ],
+   "severity": "CRITICAL",
+   "status": "CLOSED",
+   "title": "CVE-2021-44228 - org.apache.logging.log4j:log4j-core",
+   "type": "PACKAGE_VULNERABILITY",
+   "updatedAt": "2026-11-20T06:00:00+00:00"
+  }
+ ]
+}
