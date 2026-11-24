@@ -52,7 +52,7 @@ RID: `req-aydlette-vdr-aws-tags`
 
 Status: `In Development`
 
-A resource declares itself with tags set in the same Terraform or CloudFormation that creates it. `ExposureIntent` names the intent; when it is absent, `InternetReachable` (the intent tag samaydlette.com already uses) is read instead: `false` is internal, and `true` is public-edge for a type that is itself an internet front door and public-backed otherwise. When the two disagree the declaration has no intent and fails G5. A value outside the vocabulary is dropped and reported, never coerced. Resources sharing a `Component` tag share one declaration (the template identifier of REQ-IRV-7); if they disagree, the declaration declares nothing and says why.
+A resource declares itself with tags set in the same Terraform or CloudFormation that creates it. `ExposureIntent` names the intent; when it is absent, `InternetReachable` (the tag samaydlette.com already uses) is read instead: `false` is internal, and `true` is public-edge for a type that is itself an internet front door and public-backed otherwise. When both are set, `ExposureIntent` is the statement and `InternetReachable` is checked against it: `false` with `public-edge` and `true` with `internal` contradict, and the declaration then has no intent and fails G5; `false` with `public-backed` is consistent, because a backed component has no direct path of its own. A value outside the vocabulary is dropped and reported, never coerced. Resources sharing a `Component` tag share one declaration (the template identifier of REQ-IRV-7); if they disagree, the declaration declares nothing and says why.
 
 #### From the paper
 
@@ -71,7 +71,7 @@ A resource declares itself with tags set in the same Terraform or CloudFormation
 | req-aydlette-vdr-aws-tags-1 | The full tag set parses | Implemented | REQ-IRV-1:  | `test_full_tag_set_parses` |
 | req-aydlette-vdr-aws-tags-2 | InternetReachable is intent when ExposureIntent is absent | Implemented | REQ-IRV-1:  | `test_internet_reachable_is_read_as_intent_when_exposure_intent_is_absent` |
 | req-aydlette-vdr-aws-tags-3 | InternetReachable=true takes its kind from the type | Implemented | REQ-IRV-1:  | `test_internet_reachable_true_takes_its_kind_of_public_from_the_type` |
-| req-aydlette-vdr-aws-tags-4 | ExposureIntent wins; a contradiction is reported | Implemented | REQ-IRV-1:  | `test_exposure_intent_wins_and_a_contradiction_is_reported` |
+| req-aydlette-vdr-aws-tags-4 | ExposureIntent wins; a contradiction is reported | Implemented | REQ-IRV-1: `false` with `public-edge` and `true` with `internal` leave no intent and a reported problem; `false` with `public-backed` declares public-backed. | `test_exposure_intent_wins_and_a_contradiction_is_reported` |
 | req-aydlette-vdr-aws-tags-5 | Bad values are dropped and reported | Implemented | REQ-PAI-3:  | `test_bad_values_are_dropped_and_reported` |
 | req-aydlette-vdr-aws-tags-6 | Only tagged resources are declared | Implemented | REQ-IRV-1:  | `test_only_tagged_resources_are_declared` |
 | req-aydlette-vdr-aws-tags-7 | A Component tag shares one declaration | Implemented | REQ-IRV-7:  | `test_resources_sharing_a_component_get_one_declaration` |

@@ -45,12 +45,18 @@ Entries are separated by spaces because AWS tag values allow no commas or semico
 `metadata` flow without `FlowMetadataReason`, fails G5, because every declared flow must state what it carries. A
 declared public flow is what makes a public-backed component consistent when no observer finds a direct path to it.
 
-`InternetReachable` is an intent tag: whether the resource is meant to take internet traffic. The observers check it like
-any declaration. When `ExposureIntent` is absent, `false` reads as `internal`. `true` does not say which public intent is
+`InternetReachable` says whether the internet is meant to reach the resource. The observers check it like any
+declaration. When `ExposureIntent` is absent, `false` reads as `internal`. `true` does not say which public intent is
 meant, so the type decides. A front door (CloudFront, an API Gateway API, stage or custom domain, a load balancer, a
 Cognito user pool, a Lambda function URL) is `public-edge`. Anything else is `public-backed`, reached through a front
-door. The declaration's note records that. Set `ExposureIntent` to override the type's answer. When both are set and
-disagree on internal versus public, the declaration has no intent and fails G5. `MissionCriticality=high` is read as Mission Critical only when `MissionCritical` is
+door. The declaration's note records that. Set `ExposureIntent` to override the type's answer.
+
+When both are set, `ExposureIntent` is the statement and `InternetReachable` is checked against it. Two pairs
+contradict, and the declaration then has no intent and fails G5: `false` with `public-edge`, and `true` with `internal`.
+`false` with `public-backed` is consistent: a backed component is reached through a front door and has no direct path,
+which is how an inventory that tags direct reachability describes a bucket only its CDN reads.
+
+`MissionCriticality=high` is read as Mission Critical only when `MissionCritical` is
 absent, and the declaration's note says so. A value outside the vocabulary is dropped and reported, never coerced.
 
 Resources sharing a `Component` that disagree on intent or data class get no intent or data (G5) and a note naming the

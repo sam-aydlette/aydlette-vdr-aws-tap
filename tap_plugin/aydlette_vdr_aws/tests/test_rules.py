@@ -56,8 +56,14 @@ def test_internet_reachable_true_takes_its_kind_of_public_from_the_type(entity_t
 def test_exposure_intent_wins_and_a_contradiction_is_reported():
     both = {"InternetReachable": "true", "ExposureIntent": "public-edge", "DataSensitivity": "public"}
     assert tags.parse(both, entity_type="aws_core__aws_lambda").exposure_intent == "public-edge"
-    clash = tags.parse({**both, "InternetReachable": "false"})
-    assert clash.exposure_intent is None and any("disagree" in p for p in clash.problems)
+    for reachable, intent in (("false", "public-edge"), ("true", "internal")):  # the two pairs that cannot both hold
+        clash = tags.parse({**both, "InternetReachable": reachable, "ExposureIntent": intent})
+        assert clash.exposure_intent is None and any("disagree" in p for p in clash.problems), (reachable, intent)
+    # Not directly reachable, and backing something public: a backed component has no direct path of its own.
+    backed = tags.parse({**both, "InternetReachable": "false", "ExposureIntent": "public-backed"})
+    assert backed.exposure_intent == "public-backed" and not backed.problems
+    agree = tags.parse({**both, "InternetReachable": "false", "ExposureIntent": "internal"})
+    assert agree.exposure_intent == "internal" and not agree.problems
     bad = tags.parse({"InternetReachable": "maybe", "DataSensitivity": "public"})
     assert bad.exposure_intent is None and any("not true or false" in p for p in bad.problems)
 

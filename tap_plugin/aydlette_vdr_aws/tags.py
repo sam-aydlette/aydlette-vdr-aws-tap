@@ -23,13 +23,20 @@ with the two the method needs and those tags cannot say: ExposureIntent and Miss
 or semicolons, hence the spaces. A sender with no flags states nothing about what it carries and fails G5, as does a
 `metadata` flow without `FlowMetadataReason`: every declared flow states what it carries.
 
-`InternetReachable` is the intent tag samaydlette.com already uses: whether the resource is meant to take traffic from the
-internet. The observers check it like any declaration. It is read when `ExposureIntent` is absent: `false` is `internal`.
-`true` does not say which of Figure 6's two public intents is meant, so the resource type decides. A type that is itself
-an internet front door (CloudFront, an API Gateway API, stage or custom domain, a load balancer, a Cognito user pool, a
-Lambda function URL) is `public-edge`; anything else is `public-backed`, reached through a front door. The declaration's
-note says so. Set `ExposureIntent` where the type's answer is wrong; when both tags are set and disagree, the declaration
-has no intent and fails G5. When `MissionCritical` is absent, `MissionCriticality=high`
+`InternetReachable` is the tag samaydlette.com already uses: whether the internet is meant to reach the resource. The
+observers check it like any declaration. It is read as the intent when `ExposureIntent` is absent: `false` is
+`internal`. `true` does not say which of Figure 6's two public intents is meant, so the resource type decides. A type
+that is itself an internet front door (CloudFront, an API Gateway API, stage or custom domain, a load balancer, a Cognito
+user pool, a Lambda function URL) is `public-edge`; anything else is `public-backed`, reached through a front door. The
+declaration's note says so.
+
+When both tags are set, `ExposureIntent` is the statement and `InternetReachable` is checked against it. Two pairs
+contradict, and leave the declaration with no intent (G5): `false` with `public-edge`, because an edge is where internet
+traffic lands, and `true` with `internal`. `false` with `public-backed` is consistent: a backed component has no direct
+path of its own (Figure 6), which is what an inventory that tags direct reachability says of a bucket only its CDN can
+read. Accepting it cannot lower a rating, since public-backed claims more exposure than internal does.
+
+When `MissionCritical` is absent, `MissionCriticality=high`
 is read as Mission Critical and the declaration's note says so; any other value, or none, is not Mission Critical, because
 Mission Critical is a flag a person sets, not a default.
 
@@ -142,7 +149,9 @@ def parse(tags: dict[str, str] | None, prefix: str = "", entity_type: str | None
     if reachable and implied is None:
         d.problems.append(f"InternetReachable={reachable!r} is not true or false")
     if intent in EXPOSURE:
-        if implied is not None and (implied == "internal") != (intent == "internal"):
+        # The two pairs that cannot both be true (see the module docstring). Every other pair lets ExposureIntent stand.
+        contradicts = {"internal": "public-edge"}.get(implied or "", "internal")  # false: an edge; true: internal
+        if implied is not None and intent == contradicts:
             d.problems.append(f"ExposureIntent={intent} and InternetReachable={reachable} disagree")
         else:
             d.exposure_intent = intent
