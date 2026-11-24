@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "aydlette_vdr_aws CI record (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in. The install set is the depends_on closure (aydlette_vdr and its closure, aws_core and computing_core) at the versions it was tested against, plus aydlette_vdr_aws itself; aydlette_vdr and aydlette_vdr_aws are editable checkouts (no published release). Its collector reads aws_core nodes already on the grid, so nothing here calls AWS. Excluded: every other plugin, all credentials, and any step that reaches the network.",
+  "description": "aydlette_vdr_aws CI record (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in. The install set is the depends_on closure (aydlette_vdr and its closure, aws_core and computing_core) at the versions it was tested against, plus aydlette_vdr_aws itself as an editable checkout; aydlette_vdr is pinned by commit (it has no release tag yet, so `rev` is the commit). Its collector reads aws_core nodes already on the grid, so nothing here calls AWS. Excluded: every other plugin, all credentials, and any step that reaches the network.",
   "install": {
     "plugins": [
       {
@@ -47,8 +47,10 @@
         "slug": "aydlette_vdr",
         "enabled": true,
         "source": {
-          "type": "editable",
-          "path": "_dev-plugins/aydlette_vdr"
+          "type": "git",
+          "url": "https://github.com/sam-aydlette/aydlette-vdr-tap",
+          "rev": "97b1ca7ac7b653f3a7f5654ad7b6f54e72103056",
+          "commit": "97b1ca7ac7b653f3a7f5654ad7b6f54e72103056"
         }
       },
       {

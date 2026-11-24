@@ -165,8 +165,8 @@ The Search `aydlette-aws-coverage` adds what only the AWS side knows to aydlette
 `validate_plugin --repo --strict` fails one check on this repository, "Third-party dependencies are pinned to exact
 versions". TAP exempts a dependency on another plugin from the exact-pin rule only when the CI record installs it from
 the `unified-systems-com` organization, and this plugin depends on
-[aydlette-vdr-tap](https://github.com/sam-aydlette/aydlette-vdr-tap), which is published elsewhere. The CI record will
-pin that dependency by commit once its repository exists, so nothing floats. The check will pass once TAP accepts
+[aydlette-vdr-tap](https://github.com/sam-aydlette/aydlette-vdr-tap), which is published elsewhere. The CI record pins
+that dependency by commit, so nothing floats. The check will pass once TAP accepts
 plugin dependencies from other owners.
 
 ## How this was made
