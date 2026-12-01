@@ -81,6 +81,7 @@ def test_a_security_hub_finding_on_a_grid_is_rated_by_the_method():
     from tap_plugin.aydlette_vdr.searches.pain import evaluate_rows
 
     from tap_grid.grift import grift_import
+    from tap_grid.grift.upgrade import build_header
     from tap_grid.models import Entity
     from tap_grid.services import create_edge, create_node
 
@@ -88,7 +89,7 @@ def test_a_security_hub_finding_on_a_grid_is_rated_by_the_method():
 
     # The rules' timeframe rows and the starter profile, seeded the way TAP's boot seeds them.
     for slug in ("fedramp_20x_vdr", "aydlette_vdr"):
-        for outcome in seed_plugin(apps.get_app_config(slug), actor=None):
+        for outcome in seed_plugin(apps.get_app_config(slug), actor=None, exclude=("run_configuration",)):
             assert outcome.read_error is None and outcome.result.success, (slug, outcome)
 
     def node(etype: str, payload: dict[str, Any]) -> Entity:
@@ -116,6 +117,7 @@ def test_a_security_hub_finding_on_a_grid_is_rated_by_the_method():
         create_edge(f, target, "CONCERNS_RESOURCE__aws_core", {})
 
     doc, counts = fx.build_findings(*load_findings())
+    doc["metadata"] = build_header(doc)  # as the collector does before it submits
     result = grift_import(doc)
     assert result.success, result.errors
     assert counts["open"] == 2 and counts["resolved"] == 1 and counts["open_without_resource"] == 0
@@ -145,11 +147,12 @@ def test_an_inspector_finding_projected_by_aws_core_is_rated_by_the_method():
     from tap_plugins.seeding import seed_plugin
 
     from tap_grid.grift import grift_import
+    from tap_grid.grift.upgrade import build_header
     from tap_grid.models import Entity
     from tap_grid.services import create_edge, create_node
 
     for slug in ("fedramp_20x_vdr", "aydlette_vdr"):
-        for outcome in seed_plugin(apps.get_app_config(slug), actor=None):
+        for outcome in seed_plugin(apps.get_app_config(slug), actor=None, exclude=("run_configuration",)):
             assert outcome.read_error is None and outcome.result.success, (slug, outcome)
 
     def node(etype: str, payload: dict[str, Any]) -> Entity:
@@ -185,6 +188,7 @@ def test_an_inspector_finding_projected_by_aws_core_is_rated_by_the_method():
     addressed = address_batch(projection.nodes, projection.edges)
     doc = assemble_batch(source="fixture.inspector_compliance", manifest_version="0", account_id=account, regions=[],
                          node_envelopes=addressed.nodes, edge_envelopes=addressed.edges)  # fmt: skip
+    doc["metadata"] = build_header(doc)  # as the collector does before it submits
     result = grift_import(doc)
     assert result.success, result.errors
 

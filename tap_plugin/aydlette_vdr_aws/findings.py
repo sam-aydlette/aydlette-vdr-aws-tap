@@ -134,7 +134,7 @@ def build_findings(
     out["checks"] = len(checks)
     title = f"aydlette_vdr_aws findings ({out['open']} open, {out['resolved']} resolved)"
     doc = {
-        "metadata": {"grift_version": "0"},
+        "metadata": {},
         "_reserved": {},
         "batches": [
             {

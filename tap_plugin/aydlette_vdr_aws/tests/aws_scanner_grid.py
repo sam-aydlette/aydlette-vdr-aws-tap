@@ -66,7 +66,8 @@ def build_resources() -> dict[str, Any]:
     from tap_grid.services import create_edge
 
     for slug in ("fedramp_20x_vdr", "aydlette_vdr"):
-        for outcome in seed_plugin(apps.get_app_config(slug), actor=None):
+        # Run configurations are seeded by boot once the collectors are on the grid, not by a test fixture.
+        for outcome in seed_plugin(apps.get_app_config(slug), actor=None, exclude=("run_configuration",)):
             assert outcome.read_error is None and outcome.result.success, (slug, outcome)
 
     by_arn: dict[str, Any] = {}
@@ -97,6 +98,7 @@ def observe() -> dict[str, Any]:
     """Run the inside-out observer and the outside-in verdicts over the grid's aws_core nodes, as the two collectors
     do. The probe's network call is replaced: the API answers 401 (it wants a token) and S3 answers AccessDenied."""
     from tap_grid.grift import grift_import
+    from tap_grid.grift.upgrade import build_header
 
     from .. import outside_in
     from ..build import build_document, build_outside_in
@@ -104,6 +106,7 @@ def observe() -> dict[str, Any]:
 
     resources, edges = load_resources()
     doc, counts = build_document(resources, edges, NOW)
+    doc["metadata"] = build_header(doc)  # as the collector does before it submits
     result = grift_import(doc)
     assert result.success, result.errors
 
@@ -114,7 +117,9 @@ def observe() -> dict[str, Any]:
 
     found, unanswered = outside_in.observe_all(resources, edges, prober=reply)
     assert not unanswered, unanswered
-    result = grift_import(build_outside_in(resources, found, NOW, allowlisted=False))
+    doc = build_outside_in(resources, found, NOW, allowlisted=False)
+    doc["metadata"] = build_header(doc)
+    result = grift_import(doc)
     assert result.success, result.errors
     return counts
 
@@ -156,6 +161,7 @@ def store_securityhub(by_arn: dict[str, Any]) -> dict[str, int]:
     resources it names that are on the grid (the harness step), then run this adapter's converter as its collector does
     and import its batch. Returns the converter's counts."""
     from tap_grid.grift import grift_import
+    from tap_grid.grift.upgrade import build_header
     from tap_grid.services import create_edge
 
     from ..collectors.aws_findings.collector import load_findings
@@ -180,6 +186,7 @@ def store_securityhub(by_arn: dict[str, Any]) -> dict[str, int]:
                 create_edge(node, target, "CONCERNS_RESOURCE__aws_core", {})
     rows, concerns = load_findings()
     batch, counts = build_findings(rows, concerns)
+    batch["metadata"] = build_header(batch)
     result = grift_import(batch)
     assert result.success, result.errors
     return counts

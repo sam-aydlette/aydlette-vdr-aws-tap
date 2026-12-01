@@ -11,8 +11,10 @@ from collections import defaultdict
 from typing import Any
 
 from django.apps import apps
+from tap_cares import NOT_CONFIGURABLE
 from tap_cares.collectors import CollectorBase
 
+from tap_grid.grift.upgrade import build_header
 from tap_grid.gryphon import read_scope
 
 from ...findings import ROW_FIELDS, build_findings
@@ -49,6 +51,13 @@ def load_findings(*, db_alias: str = "default") -> tuple[list[dict[str, Any]], d
 class AwsFindingsCollector(CollectorBase):
     """Turns aws_core's Security Hub findings into the findings the method evaluates."""
 
+    # No settings and no secret: the plugin seeds this collector's one run configuration
+    # (grift/run-configuration.grift.json).
+    RUN_CONFIGURATION = NOT_CONFIGURABLE
+    # One run at a time: overlapping runs would race the same grid writes.
+    OVERLAP_WITHIN_CONFIGURATION = False
+    OVERLAP_ACROSS_CONFIGURATIONS = False
+
     def run(self) -> None:
         self.record_info(_SITE_STARTED, "RUN_STARTED", "Reading aws_core's Security Hub findings.")
         self.declare_no_surfaces()
@@ -58,6 +67,7 @@ class AwsFindingsCollector(CollectorBase):
             self.record_info(_SITE_NOTHING, "NOTHING_TO_DO", self.summary)
             return
         doc, counts = build_findings(rows, concerns)
+        doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
         self.submit_grift(doc)
         self.summary = (
             f"{counts['open']} open and {counts['resolved']} resolved findings over {counts['checks']} controls; "

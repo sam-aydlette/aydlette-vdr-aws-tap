@@ -1,6 +1,6 @@
 manifest_version = "0"
-plugin_version = "0.1.0"
-requires_tap = ">=0.4.3"
+plugin_version = "0.2.0"
+requires_tap = ">=0.6.1"  # aws_core 0.10.2 requires TAP 0.6.1
 slug = "aydlette_vdr_aws"
 name = "Aydlette VDR AWS"
 description = "The AWS adapter for the vulnerability-evidence method: declarations from resource tags, inside-out reachability and flow observations, and Security Hub control findings, derived from aws_core's nodes."
@@ -13,6 +13,8 @@ depends_on = [
 
 [grift]
 searches = "grift/searches.grift.json"
+# Each collector's one not-configurable run configuration: TAP 0.6 runs a collector only through a configuration.
+run_configuration = "grift/run-configuration.grift.json"
 
 [searches]
 aydlette-aws-coverage = "tap_plugin.aydlette_vdr_aws.searches.aws_coverage.aydlette_aws_coverage"
@@ -23,4 +25,4 @@ status = "compatible"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in: depends_on closure + self, offline, credential-free."
-sha256 = "664aa62ec1d72fa28ebd746f5800fe87301115e69d7cd87b63870aecd32ae226"
+sha256 = "257c0ff3b368ef74a49d4e82176a49f5659e062023584e694b95a7c007163068"

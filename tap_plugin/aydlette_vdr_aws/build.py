@@ -160,7 +160,7 @@ def build_document(
     counts["declared_but_no_rule"] = sum(uncovered.values())
     title = f"AWS observer ({counts['declarations']} declarations, {counts['paths_found'] + counts['no_path']} paths, {counts['flows']} flows)"
     doc = {
-        "metadata": {"grift_version": "0"},
+        "metadata": {},
         "_reserved": {},
         "batches": [
             {
@@ -215,7 +215,7 @@ def build_outside_in(
                      "edge_type": "OBSERVES_COMPONENT__aydlette_vdr", "properties": {}},
         })  # fmt: skip
     title = f"AWS outside-in probe ({sum(f.path_found for f in found)} paths, {sum(not f.path_found for f in found)} without)"
-    return {"metadata": {"grift_version": "0"}, "_reserved": {}, "batches": [{
+    return {"metadata": {}, "_reserved": {}, "batches": [{
         "batch_entity": {"entity_id": str(uuid.uuid4()), "entity_type": "batch", "name": title, "dimensions": {}},
         "batch_node": {"source": OUTSIDE_IN_BATCH_SOURCE, "name": title,
                        "description": "One TLS connection and one GET per internet endpoint aws_core knows; "

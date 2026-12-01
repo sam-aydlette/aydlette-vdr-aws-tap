@@ -12,8 +12,8 @@ permissions:
 
 jobs:
   nightly:
-    # TAP v0.4.3.
-    uses: unified-systems-com/tap/.github/workflows/plugin-nightly.yml@f8bde62f18c632b4cbcc7671665ec0db70709c2c
+    # TAP v0.6.1.
+    uses: unified-systems-com/tap/.github/workflows/plugin-nightly.yml@62c4606957377f05692d46e86e4c96badd1c303c
     # Required on this job: GitHub checks every job of a called workflow against this grant before starting any.
     # security-events: write is the SARIF upload; issues: write files and closes the nightly issue.
     permissions:

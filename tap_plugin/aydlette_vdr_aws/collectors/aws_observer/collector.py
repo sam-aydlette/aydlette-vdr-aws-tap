@@ -23,8 +23,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from django.apps import apps
+from tap_cares import NOT_CONFIGURABLE
 from tap_cares.collectors import CollectorBase
 
+from tap_grid.grift.upgrade import build_header
 from tap_grid.gryphon import read_scope
 from tap_grid.models import BaseModel
 
@@ -87,6 +89,13 @@ def load_resources(*, db_alias: str = "default") -> tuple[list[observe.Resource]
 class AwsObserverCollector(CollectorBase):
     """Turns aws_core's facts into the method's declarations and inside-out observations."""
 
+    # No settings and no secret: the plugin seeds this collector's one run configuration
+    # (grift/run-configuration.grift.json).
+    RUN_CONFIGURATION = NOT_CONFIGURABLE
+    # One run at a time: overlapping runs would race the same grid writes.
+    OVERLAP_WITHIN_CONFIGURATION = False
+    OVERLAP_ACROSS_CONFIGURATIONS = False
+
     def run(self) -> None:
         self.record_info(_SITE_STARTED, "RUN_STARTED", "Reading aws_core nodes.")
         self.declare_no_surfaces()
@@ -96,6 +105,7 @@ class AwsObserverCollector(CollectorBase):
             self.record_info(_SITE_NOTHING, "NOTHING_TO_DO", self.summary)
             return
         doc, counts = build_document(resources, edges, datetime.now(UTC))
+        doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
         self.submit_grift(doc)
         self.summary = (
             f"{counts.get('declarations', 0)} declarations over {counts.get('declared_resources', 0)} tagged resources; "

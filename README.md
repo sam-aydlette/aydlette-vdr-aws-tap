@@ -166,10 +166,14 @@ The Search `aydlette-aws-coverage` adds what only the AWS side knows to aydlette
 
 [`specs/spec-aydlette-vdr-aws-v0.md`](specs/spec-aydlette-vdr-aws-v0.md) maps every requirement to the code and the test that proves it. [`CONTRIBUTING.md`](CONTRIBUTING.md) defines when a change, a release and the method are done.
 
-## Known validator failure
+## Known validator failures
 
-`validate_plugin --repo --strict` fails one check on this repository, "Third-party dependencies are pinned to exact
-versions". TAP exempts a dependency on another plugin from the exact-pin rule only when the CI record installs it from
+`validate_plugin --repo --strict` fails two checks on this repository.
+
+"Repository carries release-please config + manifest (optional)": this repository has no release-please configuration.
+TAP calls the check optional, and `--strict` fails it all the same.
+
+"Third-party dependencies are pinned to exact versions": TAP exempts a dependency on another plugin from the exact-pin rule only when the CI record installs it from
 the `unified-systems-com` organization, and this plugin depends on
 [aydlette-vdr-tap](https://github.com/sam-aydlette/aydlette-vdr-tap), which is published elsewhere. The CI record pins
 that dependency by commit, so nothing floats. The check will pass once TAP accepts

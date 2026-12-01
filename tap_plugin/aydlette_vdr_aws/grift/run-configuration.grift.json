@@ -1,0 +1,137 @@
+{
+ "metadata": {
+  "grift_version": "1",
+  "spine_version": 2,
+  "type_versions": {
+   "CONFIGURES": 1,
+   "batch": 2,
+   "collector": 2,
+   "run_configuration": 1
+  }
+ },
+ "_reserved": {},
+ "batches": [
+  {
+   "batch_entity": {
+    "entity_id": "61429b9b-fcfb-5a1d-97be-47521fc8bfd7",
+    "entity_type": "batch",
+    "name": "aydlette_vdr_aws run configurations v0",
+    "dimensions": {}
+   },
+   "batch_node": {
+    "source": "tap_plugin.aydlette_vdr_aws.grift.run-configuration",
+    "name": "aydlette_vdr_aws run configurations v0",
+    "description": "The plugin's not-configurable run configurations, one per collector: no settings and no secret."
+   },
+   "nodes": [
+    {
+     "entity": {
+      "entity_id": "8fbd13c8-6156-5042-add7-fd1b66109984",
+      "entity_type": "run_configuration",
+      "name": "Aydlette VDR AWS Observer",
+      "dimensions": {
+       "tap_cares": "run_configuration"
+      }
+     },
+     "node": {
+      "name": "Aydlette VDR AWS Observer",
+      "description": "The aws_observer collector's only configuration; it has nothing to configure.",
+      "configurability": "not_configurable",
+      "settings": {},
+      "seeded_by": "plugin:aydlette_vdr_aws"
+     }
+    },
+    {
+     "entity": {
+      "entity_id": "4a719d42-699c-515f-8a38-6ad74a195104",
+      "entity_type": "run_configuration",
+      "name": "Aydlette VDR AWS Outside-In Probe",
+      "dimensions": {
+       "tap_cares": "run_configuration"
+      }
+     },
+     "node": {
+      "name": "Aydlette VDR AWS Outside-In Probe",
+      "description": "The outside_in collector's only configuration; it has nothing to configure.",
+      "configurability": "not_configurable",
+      "settings": {},
+      "seeded_by": "plugin:aydlette_vdr_aws"
+     }
+    },
+    {
+     "entity": {
+      "entity_id": "a8b3a4b8-8a2e-5492-92d2-61b5934a9720",
+      "entity_type": "run_configuration",
+      "name": "Aydlette VDR AWS Findings",
+      "dimensions": {
+       "tap_cares": "run_configuration"
+      }
+     },
+     "node": {
+      "name": "Aydlette VDR AWS Findings",
+      "description": "The aws_findings collector's only configuration; it has nothing to configure.",
+      "configurability": "not_configurable",
+      "settings": {},
+      "seeded_by": "plugin:aydlette_vdr_aws"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "entity": {
+      "entity_id": "d63b4a2d-e808-56fb-9d1a-30ae1e1bdc81",
+      "entity_type": "edge",
+      "dimensions": {}
+     },
+     "edge": {
+      "edge_type": "CONFIGURES",
+      "properties": {},
+      "from_entity_id": "8fbd13c8-6156-5042-add7-fd1b66109984",
+      "to_key": {
+       "entity_type": "collector",
+       "key": {
+        "collector_registry": "aydlette_vdr_aws:aws_observer"
+       }
+      }
+     }
+    },
+    {
+     "entity": {
+      "entity_id": "6f50ac88-8259-594c-94cb-389e27a229f0",
+      "entity_type": "edge",
+      "dimensions": {}
+     },
+     "edge": {
+      "edge_type": "CONFIGURES",
+      "properties": {},
+      "from_entity_id": "4a719d42-699c-515f-8a38-6ad74a195104",
+      "to_key": {
+       "entity_type": "collector",
+       "key": {
+        "collector_registry": "aydlette_vdr_aws:outside_in"
+       }
+      }
+     }
+    },
+    {
+     "entity": {
+      "entity_id": "04df6af9-a9f1-5eca-8183-389096c20527",
+      "entity_type": "edge",
+      "dimensions": {}
+     },
+     "edge": {
+      "edge_type": "CONFIGURES",
+      "properties": {},
+      "from_entity_id": "a8b3a4b8-8a2e-5492-92d2-61b5934a9720",
+      "to_key": {
+       "entity_type": "collector",
+       "key": {
+        "collector_registry": "aydlette_vdr_aws:aws_findings"
+       }
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

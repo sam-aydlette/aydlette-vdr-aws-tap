@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from tap_cares import NOT_CONFIGURABLE
 from tap_cares.collectors import CollectorBase
+
+from tap_grid.grift.upgrade import build_header
 
 from ... import outside_in
 from ...build import build_outside_in
@@ -24,6 +27,13 @@ _SITE_UNANSWERED = "a1f6"
 class AwsOutsideInCollector(CollectorBase):
     """Probes aws_core's internet endpoints from outside and records what answered."""
 
+    # No settings and no secret: the plugin seeds this collector's one run configuration
+    # (grift/run-configuration.grift.json).
+    RUN_CONFIGURATION = NOT_CONFIGURABLE
+    # One run at a time: overlapping runs would race the same grid writes.
+    OVERLAP_WITHIN_CONFIGURATION = False
+    OVERLAP_ACROSS_CONFIGURATIONS = False
+
     def run(self) -> None:
         self.record_info(_SITE_STARTED, "RUN_STARTED", "Reading aws_core endpoints.")
         self.declare_no_surfaces()
@@ -35,7 +45,9 @@ class AwsOutsideInCollector(CollectorBase):
             return
         allow = outside_in.allowlisted()
         if found:
-            self.submit_grift(build_outside_in(resources, found, datetime.now(UTC), allowlisted=allow))
+            doc = build_outside_in(resources, found, datetime.now(UTC), allowlisted=allow)
+            doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
+            self.submit_grift(doc)
         for item in unanswered:
             self.record_warn(_SITE_UNANSWERED, "PROBE_UNANSWERED", f"No answer, left unobserved: {item}")
         paths = sum(f.path_found for f in found)
