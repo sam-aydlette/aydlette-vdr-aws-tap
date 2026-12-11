@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+Configuration findings get LEV or NLEV from check records and the holders on the grid, as aydlette_vdr's "When the flaw
+is a setting" requires.
+
+- Access observations: who holds an IAM role (its trust policy, and the resources aws_core shows assuming it) or a
+  customer-managed policy (what it is attached to, and whoever holds that). Only complete answers are emitted. A role
+  trusted by an identity provider, an account, a wildcard or only an AWS service gets none, so its findings stay LEV.
+- An IAM user with a console password has an internet path. A console user tagged internal now fails G4.
+- `grift/check-records.grift.json` seeds one check record per Security Hub control failing on samaydlette.com's account,
+  each a proposal with a precondition and its rationale. None is in force until a provider decides it.
+- Docs name `aydlette_vdr__check_record`, which replaces `aydlette_vdr__check_vector`.
 - Requires TAP 0.7.0: the run configurations' CARES dimension key is `tap.cares`, and the three collectors take the
   run context (`run(self, ctx)`) and declare no scopes.
 

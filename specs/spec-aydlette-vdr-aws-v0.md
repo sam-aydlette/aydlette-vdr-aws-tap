@@ -17,7 +17,7 @@ The method is vendor-neutral; an adapter is where a platform's facts become its 
 
 **Provenance markers.**
 - *Documented:* the paper's Appendix A, as quoted in the core spec.
-- *Observed:* samaydlette.com's AWS account through aws_core 0.8.2, in the r20x TAP session (2026-11-18 and 2026-11-19).
+- *Observed:* samaydlette.com's AWS account through aws_core 0.8.2, in the r20x TAP session (2026-11-18 and 2026-11-19); and through aws_core 0.10.4 in the r70 TAP session (2026-12-10): the IAM trust policies and attachments the access rules read, and the failing Security Hub controls the check-record proposals cover.
 - *Designed:* the tag schema, the rules and the probe.
 
 ## Goals
@@ -40,6 +40,7 @@ Statuses follow the core spec: an acceptance criterion is `Implemented` only whe
 | req-aydlette-vdr-aws-tags | [Declarations From Tags](#declarations-from-tags) | In Development | ExposureIntent (or InternetReachable), DataSensitivity, MissionCritical, AgencyScope and the deciders, as tags; bad values dropped and reported. |
 | req-aydlette-vdr-aws-inside-out | [Inside-Out Rules](#inside-out-rules) | In Development | One rule per resource type over aws_core's facts; a rule that cannot answer emits nothing, never a guess. |
 | req-aydlette-vdr-aws-flows | [Flows](#flows) | In Development | Configured flows (CloudFront origins, INVOKES_LAMBDA) are observed; ReceivesFrom tags declare flows and what they carry. |
+| req-aydlette-vdr-aws-access | [Access](#access) | Implemented | Who holds an IAM role or customer-managed policy, from trust policies, `ASSUMES_ROLE` and `ATTACHES_POLICY`; emitted only when every holder is on the grid. |
 | req-aydlette-vdr-aws-ingress | [Unauthenticated Ingress](#unauthenticated-ingress) | Implemented | Whether a request can reach a component without authenticating, from API Gateway route authorization, the token issuer's sign-up setting and function URL auth; answered only where every request is visible. |
 | req-aydlette-vdr-aws-outside-in | [Outside-In Probe](#outside-in-probe) | Implemented | One TLS connection and one GET per internet endpoint, attributed by hostname; a failed probe is never read as no path. |
 | req-aydlette-vdr-aws-batch | [GRIFT Batches](#grift-batches) | Implemented | Stable identities across runs, every edge anchored in its batch, observations stamped with time and observer. |
@@ -109,6 +110,8 @@ Each rule answers one question for one type: can a request from the internet rea
 | req-aydlette-vdr-aws-inside-out-9 | A stage takes its API's answer | Implemented |  | `test_stage_takes_its_apis_answer` |
 | req-aydlette-vdr-aws-inside-out-10 | IAM Access Analyzer as a second observer | Backlog | Access Analyzer's external-access findings (`is_public`) become inside-out observations of resource policies. | aws_core models them; the account must enable the analyzer. |
 | req-aydlette-vdr-aws-inside-out-11 | Re-evaluate on change events | Backlog | REQ-IRV-12:  | The collector runs on a schedule. |
+| req-aydlette-vdr-aws-inside-out-12 | A console password is an internet path | Implemented | An IAM user with a console password (login profile) has an internet path: the AWS sign-in page is on the internet. Without one it is API-only; a login profile not read gives no answer. | `test_a_console_password_is_an_internet_path` |
+| req-aydlette-vdr-aws-inside-out-13 | A console user tagged internal is undeclared exposure | Implemented | REQ-IRV-1: On a grid, a console user declared internal fails G4 until its declaration says it is reachable. | `test_a_console_user_tagged_internal_is_undeclared_exposure` (grid) |
 
 ### Flows
 ----
@@ -137,6 +140,33 @@ A CloudFront origin pointing at an S3 bucket or API Gateway API, and an `INVOKES
 | req-aydlette-vdr-aws-flows-4 | ReceivesFrom becomes a declared flow | Implemented | REQ-PAI-5:  | `test_receives_from_becomes_a_declared_flow_between_the_two_resources` |
 | req-aydlette-vdr-aws-flows-5 | An unknown sender is counted, not invented | Implemented |  | `test_an_unknown_sender_is_counted_not_invented` |
 | req-aydlette-vdr-aws-flows-6 | VPC Flow Logs as a telemetry observer | Backlog | REQ-IRV-8:  | No flow logs in the account today. |
+
+### Access
+----
+RID: `req-aydlette-vdr-aws-access`
+
+Status: `Implemented`
+
+An inside-out `access` observation names one holder of access to an IAM role or a customer-managed policy, the holder as its source. It is what the method checks a `credential` precondition against (aydlette_vdr, `req-aydlette-vdr-lev`). A role is held by every principal its trust policy names: a user or role on the grid by ARN, or, for a service in the table `SERVICE_HOLDERS` (Lambda, EventBridge, CodePipeline, CodeBuild), the resources aws_core shows assuming the role (`ASSUMES_ROLE`). A customer-managed policy is held by the users and roles it is attached to (`ATTACHES_POLICY`), and holders are closed over roles: whoever holds a role holds what the role holds. A policy attached to nothing gets one observation with no holder. Only a complete answer is emitted, so the method reads anything else as unresolved and LEV: a trust policy that names an identity provider, an account, a wildcard or a `NotPrincipal`, a service with no assuming resource on the grid (every service-linked role), a trust policy not read, a role on the way that is itself unresolved, a policy attached to a group (aws_core does not model membership), or attachments that do not match the policy's AttachmentCount. Trust-policy conditions and Deny statements are not read; both can only remove holders. Holders from S3, KMS and DynamoDB resource policies are not read.
+
+#### From the paper
+
+- **REQ-LEV-11** (beyond CR26): A precondition MUST be checked against the grid. A finding whose precondition is met by an open LEV finding, or whose holders, senders or identities cannot be resolved, MUST be LEV. Findings that each meet another’s precondition in a cycle MUST be LEV.
+
+#### Implementation
+
+`observe.py` (`access_holders`); `build.py`; `collectors/aws_observer/` (reads `ASSUMES_ROLE` and `ATTACHES_POLICY`).
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-aydlette-vdr-aws-access-1 | A role is held by the principals its trust policy names | Implemented | A role trusted by Lambda is held by the function that assumes it; a role trusting a user by ARN is held by that user. | `test_a_role_is_held_by_the_principals_its_trust_policy_names` |
+| req-aydlette-vdr-aws-access-2 | A role whose holders are not all on the grid gets no answer | Implemented | REQ-LEV-11: An identity provider, the account root, a wildcard, a service-linked role, a trusted service nothing on the grid uses, another account's principal, a `NotPrincipal`, or an unread trust policy: no observation. | `test_a_role_whose_holders_are_not_all_on_the_grid_gets_no_answer` |
+| req-aydlette-vdr-aws-access-3 | Holders are closed over roles | Implemented | REQ-LEV-11: A role trusting a role is held by that role and its holders; a role behind an unresolved role gets no answer. | `test_holders_are_closed_over_roles_and_an_unresolved_role_on_the_way_resolves_nothing` |
+| req-aydlette-vdr-aws-access-4 | A policy is held by what it is attached to | Implemented | REQ-LEV-11: Attached to a role, held by the role and its holders; to a user, by the user; to nothing, one observation with no holder; to a group, to an unresolved role, or with attachments that do not match its count, no answer. | `test_a_policy_is_held_by_what_it_is_attached_to_and_by_whoever_holds_that` |
+| req-aydlette-vdr-aws-access-5 | Access observations are keyed by target and holder | Implemented | One observation per (target, holder), the holder as `OBSERVES_SENDER`, stable across runs, counted in the run. | `test_access_observations_are_keyed_by_target_and_holder` |
+| req-aydlette-vdr-aws-access-6 | A decided record is checked against the observed holders | Implemented | REQ-LEV-11: On a grid, with a `credential` record decided, a policy finding is NLEV while neither holder has an open LEV finding, and LEV, naming it, once its function has one. | `test_a_decided_record_is_checked_against_the_holders_the_observer_found` (grid) |
 
 ### Unauthenticated Ingress
 ----
@@ -234,12 +264,13 @@ RID: `req-aydlette-vdr-aws-findings`
 
 Status: `In Development`
 
-AWS-native findings reach the method through `compliance_core`. The collector `aydlette_vdr_aws:aws_findings` converts the Security Hub control findings aws_core holds: each becomes a compliance finding carried by the resources it concerns (`CONCERNS_RESOURCE`), with a vulnerability record keyed by its control id (`aws-securityhub:<control>`, the key a governed check vector uses) and finding facts holding its severity label. A finding is open when its control failed, its record is active and its workflow is not resolved; a finding suppressed in Security Hub stays open, because the method closes a finding only through its own dispositions. Findings other products forward into Security Hub are skipped, so nothing is counted twice. Inspector v2 is the CVE source for Lambda, ECR and EC2. aws_core projects its findings into `compliance_core` itself (its `inspector_compliance_findings` credential option), each carried by the resource it concerns, so they reach the method with no adapter step. Security Hub resource criticality is a review signal for `MissionCritical`, never a declaration: an inferred Very High with no `MissionCritical` tag is queued, and nothing inferred lowers a rating. GuardDuty findings are observed exploitation.
+AWS-native findings reach the method through `compliance_core`. The collector `aydlette_vdr_aws:aws_findings` converts the Security Hub control findings aws_core holds: each becomes a compliance finding carried by the resources it concerns (`CONCERNS_RESOURCE`), with a vulnerability record keyed by its control id (`aws-securityhub:<control>`, the key a governed check record uses) and finding facts holding its severity label. A finding is open when its control failed, its record is active and its workflow is not resolved; a finding suppressed in Security Hub stays open, because the method closes a finding only through its own dispositions. Findings other products forward into Security Hub are skipped, so nothing is counted twice. Inspector v2 is the CVE source for Lambda, ECR and EC2. aws_core projects its findings into `compliance_core` itself (its `inspector_compliance_findings` credential option), each carried by the resource it concerns, so they reach the method with no adapter step. Security Hub resource criticality is a review signal for `MissionCritical`, never a declaration: an inferred Very High with no `MissionCritical` tag is queued, and nothing inferred lowers a rating. GuardDuty findings are observed exploitation. The adapter seeds one check record per Security Hub control failing on samaydlette.com's account (`grift/check-records.grift.json`), each a proposal with a precondition and its rationale and no decision, so none is in force until a provider decides it (REQ-LEV-10).
 
 #### From the paper
 
 - **REQ-SRC-1**: Findings from every detection source, including scanners, penetration tests, disclosure reports, assessor findings, control and indicator status, and non-machine reviews, MUST enter one finding stream with the same fields. Each finding MUST keep its source’s detection time.
 - **REQ-LEV-1** (beyond CR26): LEV MUST be computed as in Figure 7, or as the SSVC overlay changes it, each check independent, first match deciding.
+- **REQ-LEV-10** (beyond CR26): A configuration check MAY be read as having a precondition only through a published check record that carries the precondition (network, credential or account), its justification, decided_by, decided_on and review_by. The record MUST lapse at review_by. A finding whose check has no record in force MUST be LEV.
 
 #### Implementation
 
@@ -259,6 +290,7 @@ AWS-native findings reach the method through `compliance_core`. The collector `a
 | req-aydlette-vdr-aws-findings-8 | Tags and settings lower an Inspector finding | Implemented | REQ-LEV-1: A network CVE in a function tagged reachable, behind an HTTP API whose only route takes a JWT from an admin-only user pool, with the flow declared by `ReceivesFrom`: the observer and reconciliation back authenticated ingress with no hand-written declaration or observation, the vector takes Modified Privileges Required Low, and a low prediction makes the finding NLEV with the longer deadline. | `test_tags_and_settings_alone_lower_an_inspector_finding_behind_an_authenticated_api` (grid) |
 | req-aydlette-vdr-aws-findings-9 | A known-exploited flaw stays urgent | Implemented | REQ-LEV-1: A known-exploited CVE in a function declared internal with its perimeter backed is not reachable and takes Modified Attack Vector Adjacent, and is still LEV with KEV's due date and a failing G1. | `test_a_known_exploited_flaw_stays_urgent_on_an_internal_function` (grid) |
 | req-aydlette-vdr-aws-findings-10 | No declared resource is the worst case from either source | Implemented | REQ-SRC-1: An Inspector finding on an untagged function and a control finding on the account are unresolved, reachable and rated at the fail-safe classification; the CVE's prediction still decides its exploitability, and the control has nothing to read. | `test_findings_with_no_declared_resource_take_the_worst_case_from_either_source` (grid) |
+| req-aydlette-vdr-aws-findings-11 | Check records ship as proposals | Implemented | REQ-LEV-10: The seeded records, one per Security Hub control seen, each carry a precondition and a rationale and no decision; on a grid a finding on such a control stays LEV with the fail-safe basis, and its row shows the proposal as not in force. | `test_a_seeded_proposal_is_published_and_not_in_force` (grid) |
 
 ## Future
 

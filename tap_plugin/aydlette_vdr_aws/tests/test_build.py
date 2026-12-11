@@ -136,3 +136,27 @@ def test_unauth_ingress_observations_are_built_for_the_api_and_the_function_it_i
     obs = [n["node"] for n in doc["batches"][0]["nodes"] if n["node"].get("kind") == "unauth-ingress"]
     assert {o["observation_key"] for o in obs} == {"arn:api|unauth-ingress", "arn:fn|unauth-ingress"}
     assert not any(o["path_found"] for o in obs) and counts["authenticated_ingress"] == 2
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-5")
+def test_access_observations_are_keyed_by_target_and_holder():
+    fn = R("lambda", "fn")
+    exec_role = R("iam_role", "exec", cfg={"AssumeRolePolicyDocument": {"Statement": [
+        {"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}]}})  # fmt: skip
+    unused = R("iam_policy", "unused", cfg={"AttachmentCount": 0})
+    edges = [Edge("ASSUMES_ROLE__aws_core", "fn", "exec")]
+    doc, counts = build.build_document([fn, exec_role, unused], edges, NOW)
+    obs = {
+        n["node"]["observation_key"]: n["node"]
+        for n in nodes_of(doc, build.OBSERVATION)
+        if n["node"]["kind"] == "access"
+    }
+    assert set(obs) == {"arn:exec|access|arn:fn", "arn:unused|access|"}
+    assert obs["arn:exec|access|arn:fn"]["path_found"] and not obs["arn:unused|access|"]["path_found"]
+    senders = edges_of(doc, "OBSERVES_SENDER__aydlette_vdr")
+    assert [e["to_entity_id"] for e in senders] == ["fn"]
+    assert (counts["access_holders"], counts["access_no_holder"]) == (1, 1)
+    again, _ = build.build_document([fn, exec_role, unused], edges, datetime(2026, 11, 19, tzinfo=UTC))
+    assert {
+        n["node"]["observation_key"] for n in nodes_of(again, build.OBSERVATION) if n["node"]["kind"] == "access"
+    } == set(obs)

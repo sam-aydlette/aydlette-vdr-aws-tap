@@ -1,0 +1,295 @@
+{
+  "metadata": {
+    "grift_version": "1",
+    "spine_version": 2,
+    "type_versions": {
+      "aydlette_vdr__check_record": 1,
+      "batch": 2
+    }
+  },
+  "_reserved": {},
+  "batches": [
+    {
+      "batch_entity": {
+        "entity_id": "dda8d807-d75d-575b-bd7e-40f1710721b7",
+        "entity_type": "batch",
+        "name": "Aydlette VDR AWS Check Record Proposals v0.2.0",
+        "dimensions": {}
+      },
+      "batch_node": {
+        "source": "plugins.aydlette_vdr_aws.grift.check_records",
+        "name": "Aydlette VDR AWS Check Record Proposals v0.2.0",
+        "description": "Seeds one check record per Security Hub control failing on samaydlette.com's account, each a proposal: a precondition and its rationale, with decided_by, decided_on and review_by empty, so none is in force (REQ-LEV-10). A provider decides each one by filling them in; the batch imports once, and a record edited afterwards is not overwritten."
+      },
+      "nodes": [
+        {
+          "entity": {
+            "entity_id": "56f69422-e0b0-5364-b243-99b3b265e830",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:Account.2",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:Account.2",
+            "precondition": "account",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. The account is not part of an AWS Organizations organization, so no service control policy limits its identities. That matters only to someone who already controls an identity in the account, so the precondition is account.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "0160ef69-32a4-50a3-8a7e-20a2a95988a6",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:CloudTrail.2",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:CloudTrail.2",
+            "precondition": "credential",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. The trail's log files are not encrypted with a KMS key. Reading them still needs read access to the log bucket, so the precondition is a credential with access to the trail's bucket.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "92d47f6a-9467-5c92-af95-56d635f03daf",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:CloudTrail.5",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:CloudTrail.5",
+            "precondition": "account",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. The trail does not send events to CloudWatch Logs, so no alarm fires on them. A missing detection control does not by itself let anyone in: it helps whoever already acts in the account go unseen. That is control of an identity in the account, so the precondition is account.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "c75f1698-a98d-514a-bbbb-4273f7926faf",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:DynamoDB.4",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:DynamoDB.4",
+            "precondition": "credential",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. The table is in no backup plan, so data deleted or overwritten cannot be restored. Deleting or overwriting it needs a credential with write access to the table, so the precondition is credential.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "dbf13a67-75c2-5d15-9445-b3a6702f8134",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:IAM.19",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:IAM.19",
+            "precondition": "network",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. The user has no MFA device, so the console password alone signs in. The sign-in page is on the internet, and a guessed, reused or phished password is all that is needed, which no holder on the grid models. Reaching the sign-in page is enough, so the precondition is network, and a console user is internet-reachable.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "d0e09b27-2294-5ea3-994e-b2413464bf26",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:KMS.1",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:KMS.1",
+            "precondition": "credential",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. A customer-managed policy allows decryption with every KMS key in the account. Using it needs a principal the policy is attached to, so the precondition is a credential that holds the policy.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "64c5193d-82d1-5b40-bc0b-f038a3d8e415",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:Lambda.3",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:Lambda.3",
+            "precondition": "credential",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. The function runs outside a VPC, so its outbound traffic is not limited by security groups or network controls. That helps only someone already running code in the function, through a credential that can change its code or configuration, so the precondition is credential. A flaw in the function's own code is the same component and is not read as its upstream.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "e2276985-e0fe-53db-bdfe-068a31a4f421",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:Lambda.7",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:Lambda.7",
+            "precondition": "account",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. The function has no X-Ray active tracing, so its invocations leave less trace. A missing detection control does not by itself let anyone in: it helps whoever already acts in the account go unseen. That is control of an identity in the account, so the precondition is account.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "f29b03aa-7be2-58df-a0d7-7aef02666079",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:Macie.1",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:Macie.1",
+            "precondition": "account",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. Macie is not enabled, so sensitive data in S3 is not discovered or flagged. A missing detection control does not by itself let anyone in: it helps whoever already acts in the account go unseen. That is control of an identity in the account, so the precondition is account.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "59438ddb-3695-51d6-a3ea-ce1e95045493",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:S3.7",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:S3.7",
+            "precondition": "credential",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. The bucket has no cross-Region replication, so data deleted or lost in one Region cannot be recovered from another. Deleting it needs a credential with write access to the bucket, so the precondition is credential.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "3604ec1c-e7d5-55d6-803e-a2e239b01df7",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:S3.9",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:S3.9",
+            "precondition": "credential",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. The bucket has no server access logging, so requests to it are not recorded. Requests that matter need a credential with access to the bucket, so the precondition is credential.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "c25dc400-ea7d-57a2-a14e-a59f844cde8d",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:S3.11",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:S3.11",
+            "precondition": "credential",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. The bucket has no event notifications, so changes to it raise nothing. Making a change needs a credential with write access to the bucket, so the precondition is credential.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "3ef0c60c-7095-5656-a010-4e4963a3cad8",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:S3.15",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:S3.15",
+            "precondition": "credential",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. The bucket has no Object Lock, so objects can be deleted or overwritten. That needs a credential with write access to the bucket, so the precondition is credential.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "0a2be7fc-b423-5f26-9823-031654219543",
+            "entity_type": "aydlette_vdr__check_record",
+            "name": "Check record aws-securityhub:S3.17",
+            "dimensions": {
+              "fedramp.rule": "vdr"
+            }
+          },
+          "node": {
+            "check_id": "aws-securityhub:S3.17",
+            "precondition": "credential",
+            "vector": "",
+            "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and review_by are filled in. The bucket is encrypted with S3-managed keys rather than a KMS key, so no key policy adds a second check on reads. Reading still needs a credential with read access to the bucket, so the precondition is credential.",
+            "decided_by": null,
+            "decided_on": null,
+            "review_by": null
+          }
+        }
+      ],
+      "edges": []
+    }
+  ]
+}

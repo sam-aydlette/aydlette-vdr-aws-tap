@@ -13,6 +13,8 @@ depends_on = [
 
 [grift]
 searches = "grift/searches.grift.json"
+# One check record per Security Hub control seen, each a proposal (decided_by empty): none is in force until decided.
+check_records = "grift/check-records.grift.json"
 # Each collector's one not-configurable run configuration: TAP 0.6 runs a collector only through a configuration.
 run_configuration = "grift/run-configuration.grift.json"
 

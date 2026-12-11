@@ -11,6 +11,8 @@ It writes one GRIFT batch:
 * an inside-out `internet-path` observation for each resource a rule covers (observe.py), keyed by the resource, so a
   rerun overwrites it and the node history keeps the trail;
 * a `flow` observation for each configured flow, from its sender to its receiver;
+* an `access` observation for each holder of an IAM role or customer-managed policy whose holders can be resolved, from
+  the holder to the role or policy, or one with no holder for a policy attached to nothing;
 * a declared flow for each `ReceivesFrom` entry, from every resource of the sending component to every resource of the
   receiving one (`FLOW_SOURCE`, `FLOW_TARGET`).
 
@@ -41,6 +43,8 @@ EDGE_TYPES = (
     "REFERENCES_SECURITY_GROUP__aws_core",
     "DEPLOYS_API__aws_core",
     "AUTHENTICATES_VIA_USER_POOL__aws_core",
+    "ASSUMES_ROLE__aws_core",
+    "ATTACHES_POLICY__aws_core",
 )
 
 _SITE_STARTED = "a1f0"
@@ -118,6 +122,7 @@ class AwsObserverCollector(CollectorBase):
         summary = (
             f"{counts.get('declarations', 0)} declarations over {counts.get('declared_resources', 0)} tagged resources; "
             f"{counts.get('paths_found', 0)} internet paths, {counts.get('no_path', 0)} without; {counts.get('flows', 0)} flows; "
+            f"{counts.get('access_holders', 0)} access holders, {counts.get('access_no_holder', 0)} policies nobody holds; "
             f"{counts.get('declared_flows', 0)} declared flows ({counts.get('flows_unresolved_sender', 0)} ReceivesFrom senders "
             f"not found); {counts.get('declared_but_no_rule', 0)} declared resources no rule covers (unobserved, G7)."
         )

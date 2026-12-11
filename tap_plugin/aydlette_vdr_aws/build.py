@@ -157,6 +157,13 @@ def build_document(
         )
         counts["flows"] += 1
 
+    for found in observe.access_holders(resources, edges):
+        dst, holder = by_id.get(found.target), by_id.get(found.source or "")
+        target_key = (dst.arn if dst else None) or found.target
+        holder_key = ((holder.arn if holder else None) or found.source) if found.source else ""
+        observation(found, f"{target_key}|access|{holder_key}")
+        counts["access_holders" if found.path_found else "access_no_holder"] += 1
+
     counts["declared_but_no_rule"] = sum(uncovered.values())
     title = f"AWS observer ({counts['declarations']} declarations, {counts['paths_found'] + counts['no_path']} paths, {counts['flows']} flows)"
     doc = {
@@ -173,7 +180,7 @@ def build_document(
                 "batch_node": {
                     "source": BATCH_SOURCE,
                     "name": title,
-                    "description": "Declarations from AWS tags, inside-out internet-path and unauth-ingress "
+                    "description": "Declarations from AWS tags, inside-out internet-path, unauth-ingress and access "
                     "observations and configured flows, derived from aws_core's nodes (no AWS call).",
                     "description_json": {
                         "format": "tap.aydlette_vdr_aws.run-v0",

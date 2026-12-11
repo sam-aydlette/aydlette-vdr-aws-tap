@@ -15,8 +15,9 @@ decider or review date, and the method closes a finding only through its own dis
 Only findings Security Hub itself produced are read (`product_name` "Security Hub"). Inspector and GuardDuty findings
 forwarded into Security Hub are left to their own sources, so nothing is counted twice.
 
-The vulnerability record carries the control id and no CVSS vector: a control is a check, and a governed check vector
-(`aydlette_vdr__check_vector`) keyed by the same id supplies one.
+The vulnerability record carries the control id and no CVSS vector: a control is a check, and a governed check record
+(`aydlette_vdr__check_record`) keyed by the same id supplies its precondition and may supply a vector. The adapter seeds
+one proposal per control it has seen (grift/check-records.grift.json); none is in force until someone decides it.
 """
 
 from __future__ import annotations

@@ -231,3 +231,97 @@ def test_a_token_route_is_authenticated_only_when_sign_up_is_admin_only():
     assert not observe.unauth_ingress(api_with({"ANY /x": "AWS_IAM"}), {}).path_found  # no token route: no pool needed
     fn = R("lambda", "fn", fields={"function_arn": "arn:fn"})
     assert observe.unauth_ingress(fn, {"invokers": {"fn": [api_with(JWT_ONLY)]}, **pool(False)}).path_found
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-inside-out-12")
+def test_a_console_password_is_an_internet_path():
+    on = observe.internet_path(R("iam_user", fields={"login_profile_exists": True}), {})
+    assert on.path_found and on.method == "iam-console-password"
+    off = observe.internet_path(R("iam_user", fields={"login_profile_exists": False}), {})
+    assert not off.path_found and off.method == "aws-api-only"
+    assert observe.internet_path(R("iam_user", fields={"login_profile_exists": None}), {}) is None  # not read
+
+
+def trust(*statements):
+    return {"Arn": None, "AssumeRolePolicyDocument": {"Version": "2012-10-17", "Statement": list(statements)}}
+
+
+def allow(principal):
+    return {"Effect": "Allow", "Principal": principal, "Action": "sts:AssumeRole"}
+
+
+def role(eid, *statements):
+    return R("iam_role", eid, cfg=trust(*statements), arn=f"arn:aws:iam::111122223333:role/{eid}")
+
+
+def holders(resources, edges):
+    out: dict[str, set] = {}
+    for f in observe.access_holders(resources, edges):
+        assert f.kind == "access"
+        out.setdefault(f.target, set())
+        if f.source:
+            out[f.target].add(f.source)
+    return out
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-1")
+def test_a_role_is_held_by_the_principals_its_trust_policy_names():
+    fn = R("lambda", "fn")
+    user = R("iam_user", "dev", arn="arn:aws:iam::111122223333:user/dev")
+    by_service = role("exec", allow({"Service": "lambda.amazonaws.com"}))
+    by_user = role("admin", allow({"AWS": "arn:aws:iam::111122223333:user/dev"}))
+    got = holders([fn, user, by_service, by_user], [Edge("ASSUMES_ROLE__aws_core", "fn", "exec")])
+    assert got == {"exec": {"fn"}, "admin": {"dev"}}
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-2")
+def test_a_role_whose_holders_are_not_all_on_the_grid_gets_no_answer():
+    resources = [
+        role("oidc", allow({"Federated": "token.actions.githubusercontent.com"})),
+        role("root", allow({"AWS": "arn:aws:iam::111122223333:root"})),
+        role("anyone", allow("*")),
+        role("linked", allow({"Service": "guardduty.amazonaws.com"})),
+        role("idle", allow({"Service": "lambda.amazonaws.com"})),  # trusts Lambda, and no function on the grid uses it
+        role("mixed", allow({"Service": "lambda.amazonaws.com"}), allow({"AWS": "arn:aws:iam::444455556666:role/x"})),
+        role("not", {"Effect": "Allow", "NotPrincipal": {"AWS": "arn:aws:iam::111122223333:user/dev"}}),
+        R("iam_role", "unread", arn="arn:aws:iam::111122223333:role/unread"),
+        R("lambda", "fn"),
+    ]
+    assert holders(resources, [Edge("ASSUMES_ROLE__aws_core", "fn", "mixed")]) == {}
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-3")
+def test_holders_are_closed_over_roles_and_an_unresolved_role_on_the_way_resolves_nothing():
+    fn = R("lambda", "fn")
+    inner = role("inner", allow({"Service": "lambda.amazonaws.com"}))
+    outer = role("outer", allow({"AWS": "arn:aws:iam::111122223333:role/inner"}))
+    oidc = role("oidc", allow({"Federated": "token.actions.githubusercontent.com"}))
+    behind = role("behind", allow({"AWS": "arn:aws:iam::111122223333:role/oidc"}))
+    got = holders([fn, inner, outer, oidc, behind], [Edge("ASSUMES_ROLE__aws_core", "fn", "inner")])
+    assert got == {"inner": {"fn"}, "outer": {"inner", "fn"}}
+
+
+def policy(eid, count):
+    return R("iam_policy", eid, cfg={"AttachmentCount": count} if count is not None else {})
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-4")
+def test_a_policy_is_held_by_what_it_is_attached_to_and_by_whoever_holds_that():
+    fn = R("lambda", "fn")
+    exec_role = role("exec", allow({"Service": "lambda.amazonaws.com"}))
+    user = R("iam_user", "dev", arn="arn:aws:iam::111122223333:user/dev")
+    oidc = role("oidc", allow({"Federated": "token.actions.githubusercontent.com"}))
+    group = R("iam_group", "ops")
+    resources = [fn, exec_role, user, oidc, group, policy("p-role", 1), policy("p-user", 1), policy("p-none", 0),
+                 policy("p-oidc", 1), policy("p-group", 1), policy("p-short", 2), policy("p-unread", None)]  # fmt: skip
+    attachments = (("exec", "p-role"), ("dev", "p-user"), ("oidc", "p-oidc"), ("ops", "p-group"), ("dev", "p-short"))
+    edges = [Edge("ASSUMES_ROLE__aws_core", "fn", "exec"), Edge("ATTACHES_POLICY__aws_core", "dev", "p-unread")]
+    edges += [Edge("ATTACHES_POLICY__aws_core", a, b) for a, b in attachments]
+    got = holders(resources, edges)
+    assert {k: v for k, v in got.items() if k.startswith("p-")} == {
+        "p-role": {"exec", "fn"},
+        "p-user": {"dev"},
+        "p-none": set(),  # attached to nothing: one observation with no holder
+    }
+    (nobody,) = [f for f in observe.access_holders(resources, edges) if f.target == "p-none"]
+    assert not nobody.path_found and nobody.source is None

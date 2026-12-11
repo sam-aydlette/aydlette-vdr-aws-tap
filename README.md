@@ -80,6 +80,7 @@ covers gets no answer, so it shows as G7 rather than as a guess.
 | ALB / ELB | scheme internet-facing | lb-scheme |
 | EC2 instance | public IP and a security group open to 0.0.0.0/0 or ::/0 | ec2-public-ip-open-sg |
 | S3 bucket | block public access off and a public policy | s3-public-policy |
+| IAM user | it has a console password (the sign-in page is on the internet); no answer when the login profile was not read | iam-console-password |
 | DynamoDB, KMS, Secrets Manager, SQS, SNS, IAM, EventBridge, and other API-only types | never, unless the resource policy is public | aws-api-only |
 
 Configured flows: each CloudFront origin to its S3 bucket or API Gateway API, and each `INVOKES_LAMBDA` edge.
@@ -97,6 +98,19 @@ A JWT route counts as authenticated only when its issuer is a Cognito user pool 
 that is not such a pool or whose sign-up setting was not read, a REST API invoker, or a function that
 only AWS services invoke (its input is what it fetches). aws_core does not collect a function's resource policy, and the
 evidence says so.
+
+Access (`access`): who holds access to an IAM role or a customer-managed policy. It backs a check record whose
+precondition is a credential: the finding is LEV if any holder has an open LEV finding.
+
+| Resource | Holders | Rule |
+|---|---|---|
+| IAM role | every principal its trust policy names: a user or role by ARN, or the resources aws_core shows assuming it through a trusted service | iam-role-trust |
+| Customer-managed policy | the users and roles it is attached to, and whoever holds those roles; one observation with no holder when it is attached to nothing | iam-policy-attachments |
+
+Only a complete answer is emitted. A role that trusts an identity provider (a GitHub OIDC role, for example), an
+account, a wildcard, or a service with no assuming resource on the grid (every service-linked role) gets no observation,
+and neither does a policy attached to a group or one whose attachments on the grid do not match its AttachmentCount. A
+finding on such a role or policy stays LEV. Holders from S3, KMS and DynamoDB resource policies are not read.
 
 ## 3. Observe: outside-in
 
@@ -135,8 +149,11 @@ observation stays on the grid until it is retired. Observations go stale and fai
 | the severity label | finding facts, read by the profile's severity fallback |
 | first observed | the detection time the clock starts from |
 
-A control is a check, so it has no prediction score and the method reads it as likely exploitable. Its impact comes from
-the severity label unless a governed check vector (`aydlette_vdr__check_vector`) is keyed to the control. A finding
+A control is a check, so it has no prediction score. The method reads it as likely exploitable unless a governed check
+record (`aydlette_vdr__check_record`) keyed to the control is in force and nothing upstream meets its precondition. Its
+impact comes from the severity label unless that record carries a vector. The adapter seeds one record per Security Hub
+control seen on samaydlette.com's account as a proposal (`grift/check-records.grift.json`): each names a precondition and
+why, and none is in force until someone fills in `decided_by`, `decided_on` and `review_by`. A finding
 suppressed in Security Hub stays open: the method closes a finding only through its own dispositions, which name who
 decided and when it is reviewed. Findings that other products forward into Security Hub are skipped.
 

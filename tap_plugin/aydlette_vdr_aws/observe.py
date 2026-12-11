@@ -19,6 +19,7 @@ Internet paths (kind ``internet-path``):
 | S3 bucket | block public access off, and a bucket policy allowing any principal without a condition | s3-public-policy |
 | Any resource with a resource policy | the policy allows any principal without a condition | public-resource-policy |
 | API Gateway stage | the answer for the API it deploys (`DEPLOYS_API`) | apigw-stage-of-api |
+| IAM user | a console password (login profile): the AWS sign-in page is on the internet | iam-console-password |
 | A type in NO_PUBLIC_ENDPOINT | no path, unless its resource policy is public | aws-api-only |
 
 Configured flows (kind ``flow``): a CloudFront origin to its S3 bucket or API Gateway API, and an `INVOKES_LAMBDA` edge
@@ -36,6 +37,16 @@ No answer when the route authorization types were not read, when a REST API invo
 authorization is not read), or when only AWS services invoke it: a scheduled function's input is what it fetches, which
 no ingress rule speaks to. A function's resource policy is not collected by aws_core; the evidence says so.
 
+Access (kind ``access``): who holds access to an IAM role or a customer-managed policy, for a check whose precondition
+is a credential (`access_holders`). One observation per holder, the holder as its source; a policy attached to nothing
+gets one observation with no holder. Only a complete answer is emitted. A role is resolved when every principal its trust
+policy names is on the grid: a user or role named by ARN, or a service whose resources aws_core shows assuming the role
+(`ASSUMES_ROLE`) from a type that edge covers. A role that trusts an identity provider, an account, a wildcard, a
+`NotPrincipal`, a service with no such resource on the grid (every service-linked role), or a role that is itself
+unresolved, gets nothing, so its findings stay LEV. A policy is resolved when its attachments (`ATTACHES_POLICY`) match
+its AttachmentCount and none is a group: aws_core does not model group membership. Holders are closed over: whoever
+holds a role that holds a policy holds the policy. Conditions in a trust policy are not read, which can only add holders.
+
 What this observer does not see (an outside-in probe, flow telemetry, or Network Access Analyzer findings) is the job
 of other observers.
 """
@@ -44,8 +55,10 @@ from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import unquote
 
 AWS = "aws_core__aws_"
 
@@ -264,6 +277,18 @@ def internet_path(r: Resource, ctx: dict[str, Any]) -> Found | None:
             "apigw-stage-of-api",
             f"stage of {api.name}: {inner.evidence}",
         )
+    if t == AWS + "iam_user":
+        console = f.get("login_profile_exists")
+        if console is None:
+            return None  # the login profile was not read: no answer
+        if console:
+            return Found(
+                r.entity_id,
+                "internet-path",
+                True,
+                "iam-console-password",
+                f"user {r.name} has a console password (login profile); the AWS sign-in page is on the internet",
+            )
     if t in NO_PUBLIC_ENDPOINT:
         return Found(
             r.entity_id,
@@ -386,3 +411,126 @@ def configured_flows(resources: list[Resource], edges: list[Edge]) -> list[Found
                 Found(e.target, "flow", True, "invokes-lambda", "INVOKES_LAMBDA edge on the grid", source=e.source)
             )
     return out
+
+
+#: Service principals whose use of a role aws_core records as an `ASSUMES_ROLE` edge, and the type that edge starts at.
+SERVICE_HOLDERS: dict[str, str] = {
+    "lambda.amazonaws.com": AWS + "lambda",
+    "events.amazonaws.com": AWS + "eventbridge_rule",
+    "codepipeline.amazonaws.com": AWS + "codepipeline_pipeline",
+    "codebuild.amazonaws.com": AWS + "codebuild_project",
+}
+_PRINCIPALS = (AWS + "iam_user", AWS + "iam_role")
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else [value]
+
+
+def _trust_document(cfg: dict[str, Any]) -> dict[str, Any] | None:
+    doc = cfg.get("AssumeRolePolicyDocument")
+    if isinstance(doc, str):
+        try:
+            doc = json.loads(unquote(doc))
+        except ValueError:
+            return None
+    return doc if isinstance(doc, dict) and doc.get("Statement") is not None else None
+
+
+def _role_trust(
+    role: Resource, by_arn: dict[str, Resource], assumers: dict[str, list[Resource]]
+) -> tuple[set[str], str] | str:
+    """The principals a role's trust policy lets assume it, as entity ids with the evidence, or why it cannot be said."""
+    doc = _trust_document(role.configuration or {})
+    if doc is None:
+        return "trust policy not read"
+    holders: set[str] = set()
+    named: list[str] = []
+    for st in _as_list(doc.get("Statement")):
+        if not isinstance(st, dict) or st.get("Effect") != "Allow":
+            continue  # a Deny only removes holders; ignoring it can only add some
+        if "NotPrincipal" in st:
+            return "the trust policy uses NotPrincipal"
+        principal = st.get("Principal")
+        if not isinstance(principal, dict):
+            return "the trust policy allows any principal"
+        for kind, values in principal.items():
+            for value in _as_list(values):
+                if kind == "AWS" and isinstance(value, str) and value in by_arn:
+                    holders.add(by_arn[value].entity_id)
+                    named.append(by_arn[value].name)
+                elif kind == "Service" and value in SERVICE_HOLDERS:
+                    users = [a for a in assumers.get(role.entity_id, []) if a.entity_type == SERVICE_HOLDERS[value]]
+                    if not users:
+                        return f"it trusts {value}, and nothing on the grid assumes it through that service"
+                    holders.update(a.entity_id for a in users)
+                    named.extend(a.name for a in users)
+                else:
+                    return f"it trusts {kind} {value}, which is not a principal on the grid"
+    return holders, f"trust policy names {', '.join(sorted(set(named))) or 'nobody'}"
+
+
+def access_holders(resources: list[Resource], edges: list[Edge]) -> list[Found]:
+    """Access observations for IAM roles and customer-managed policies, or none for one that cannot be resolved (above)."""
+    by_id = {r.entity_id: r for r in resources}
+    by_arn = {
+        str(r.configuration.get("Arn") or r.arn): r
+        for r in resources
+        if r.entity_type in _PRINCIPALS and (r.configuration.get("Arn") or r.arn)
+    }
+    assumers: dict[str, list[Resource]] = defaultdict(list)
+    attached: dict[str, list[Resource | None]] = defaultdict(list)
+    for e in edges:
+        if e.edge_type == "ASSUMES_ROLE__aws_core" and e.source in by_id:
+            assumers[e.target].append(by_id[e.source])
+        if e.edge_type == "ATTACHES_POLICY__aws_core":
+            attached[e.target].append(by_id.get(e.source))
+
+    direct: dict[str, tuple[set[str], str] | str] = {
+        r.entity_id: _role_trust(r, by_arn, assumers) for r in resources if r.entity_type == AWS + "iam_role"
+    }
+
+    def closure(start: set[str]) -> set[str] | None:
+        """Every principal that can reach `start` by assuming roles, or None when a role on the way is unresolved."""
+        out, todo = set(start), list(start)
+        while todo:
+            rid = todo.pop()
+            if rid not in direct:
+                continue  # a user, or a service resource: it holds, nobody holds it in turn
+            answer = direct[rid]
+            if isinstance(answer, str):
+                return None
+            for h in answer[0] - out:
+                out.add(h)
+                todo.append(h)
+        return out
+
+    found: list[Found] = []
+    for rid, answer in sorted(direct.items()):
+        if isinstance(answer, str):
+            continue
+        holders = closure({rid})
+        if holders is None:
+            continue
+        holders.discard(rid)
+        for h in sorted(holders):
+            found.append(Found(rid, "access", True, "iam-role-trust", answer[1], source=h))
+    for r in resources:
+        if r.entity_type != AWS + "iam_policy":
+            continue
+        count = r.configuration.get("AttachmentCount")
+        principals = attached.get(r.entity_id, [])
+        if not isinstance(count, int) or count != len(principals):
+            continue  # attachments not all on the grid: no answer
+        if any(p is None or p.entity_type not in _PRINCIPALS for p in principals):
+            continue  # a group, or a principal not loaded: its members are not known
+        holders = closure({p.entity_id for p in principals if p is not None})
+        if holders is None:
+            continue
+        if not holders:
+            found.append(Found(r.entity_id, "access", False, "iam-policy-attachments", "attached to nothing"))
+            continue
+        names = ", ".join(sorted(p.name for p in principals if p is not None))
+        for h in sorted(holders):
+            found.append(Found(r.entity_id, "access", True, "iam-policy-attachments", f"attached to {names}", source=h))
+    return found
