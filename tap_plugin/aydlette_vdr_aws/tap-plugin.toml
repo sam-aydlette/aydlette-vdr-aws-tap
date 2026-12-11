@@ -1,6 +1,6 @@
 manifest_version = "0"
 plugin_version = "0.2.0"
-requires_tap = ">=0.6.1"  # aws_core 0.10.2 requires TAP 0.6.1
+requires_tap = ">=0.7.0"  # the CARES dimension key is tap.cares (tap 0663242)
 slug = "aydlette_vdr_aws"
 name = "Aydlette VDR AWS"
 description = "The AWS adapter for the vulnerability-evidence method: declarations from resource tags, inside-out reachability and flow observations, and Security Hub control findings, derived from aws_core's nodes."

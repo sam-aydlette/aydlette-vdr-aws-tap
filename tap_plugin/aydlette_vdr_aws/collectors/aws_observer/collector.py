@@ -20,7 +20,7 @@ Resources no rule covers are counted in the run summary and left unobserved, so 
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.apps import apps
 from tap_cares import NOT_CONFIGURABLE
@@ -32,6 +32,9 @@ from tap_grid.models import BaseModel
 
 from ... import observe
 from ...build import build_document
+
+if TYPE_CHECKING:
+    from tap_cares.run_context import CollectionContext
 
 EDGE_TYPES = (
     "INVOKES_LAMBDA__aws_core",
@@ -96,21 +99,27 @@ class AwsObserverCollector(CollectorBase):
     OVERLAP_WITHIN_CONFIGURATION = False
     OVERLAP_ACROSS_CONFIGURATIONS = False
 
-    def run(self) -> None:
-        self.record_info(_SITE_STARTED, "RUN_STARTED", "Reading aws_core nodes.")
-        self.declare_no_surfaces()
+    def run(self, ctx: CollectionContext) -> None:
+        report = ctx.report
+        # A derived run: it reads the grid, not an account, surface or stream of a source system, so it declares no
+        # scopes (req-tap-cares-run-conclusion-2).
+        report.declare_no_scopes()
+        report.info(_SITE_STARTED, "RUN_STARTED", "Reading aws_core nodes.")
+        ctx.declare_no_surfaces()
         resources, edges = load_resources()
         if not resources:
-            self.summary = "No aws_core nodes on the grid: nothing to observe."
-            self.record_info(_SITE_NOTHING, "NOTHING_TO_DO", self.summary)
+            summary = "No aws_core nodes on the grid: nothing to observe."
+            report.set_summary(summary)
+            report.info(_SITE_NOTHING, "NOTHING_TO_DO", summary)
             return
         doc, counts = build_document(resources, edges, datetime.now(UTC))
         doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
-        self.submit_grift(doc)
-        self.summary = (
+        ctx.submit_grift(doc)
+        summary = (
             f"{counts.get('declarations', 0)} declarations over {counts.get('declared_resources', 0)} tagged resources; "
             f"{counts.get('paths_found', 0)} internet paths, {counts.get('no_path', 0)} without; {counts.get('flows', 0)} flows; "
             f"{counts.get('declared_flows', 0)} declared flows ({counts.get('flows_unresolved_sender', 0)} ReceivesFrom senders "
             f"not found); {counts.get('declared_but_no_rule', 0)} declared resources no rule covers (unobserved, G7)."
         )
-        self.record_info(_SITE_DONE, "BATCH_SUBMITTED", self.summary, message_data=counts)
+        report.set_summary(summary)
+        report.info(_SITE_DONE, "BATCH_SUBMITTED", summary, message_data=counts)

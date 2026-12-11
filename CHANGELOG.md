@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Requires TAP 0.7.0: the run configurations' CARES dimension key is `tap.cares`, and the three collectors take the
+  run context (`run(self, ctx)`) and declare no scopes.
+
 ## 0.2.0
 
 Moves the adapter to TAP 0.6. Requires TAP 0.6.1 or later, aws_core 0.10.2, aydlette_vdr 0.2.0, compliance_core 0.9.0

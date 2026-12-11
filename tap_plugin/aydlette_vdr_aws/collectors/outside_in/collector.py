@@ -8,6 +8,7 @@ system's allowlists; set AYDLETTE_VDR_PROBE_ALLOWLISTED=true where it is, so the
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from tap_cares import NOT_CONFIGURABLE
 from tap_cares.collectors import CollectorBase
@@ -17,6 +18,9 @@ from tap_grid.grift.upgrade import build_header
 from ... import outside_in
 from ...build import build_outside_in
 from ..aws_observer.collector import load_resources
+
+if TYPE_CHECKING:
+    from tap_cares.run_context import CollectionContext
 
 _SITE_STARTED = "a1f3"
 _SITE_DONE = "a1f4"
@@ -34,25 +38,31 @@ class AwsOutsideInCollector(CollectorBase):
     OVERLAP_WITHIN_CONFIGURATION = False
     OVERLAP_ACROSS_CONFIGURATIONS = False
 
-    def run(self) -> None:
-        self.record_info(_SITE_STARTED, "RUN_STARTED", "Reading aws_core endpoints.")
-        self.declare_no_surfaces()
+    def run(self, ctx: CollectionContext) -> None:
+        report = ctx.report
+        # A derived run: it reads the grid, not an account, surface or stream of a source system, so it declares no
+        # scopes (req-tap-cares-run-conclusion-2).
+        report.declare_no_scopes()
+        report.info(_SITE_STARTED, "RUN_STARTED", "Reading aws_core endpoints.")
+        ctx.declare_no_surfaces()
         resources, edges = load_resources()
         found, unanswered = outside_in.observe_all(resources, edges)
         if not found and not unanswered:
-            self.summary = "No internet endpoints in aws_core's nodes: nothing to probe."
-            self.record_info(_SITE_NOTHING, "NOTHING_TO_DO", self.summary)
+            summary = "No internet endpoints in aws_core's nodes: nothing to probe."
+            report.set_summary(summary)
+            report.info(_SITE_NOTHING, "NOTHING_TO_DO", summary)
             return
         allow = outside_in.allowlisted()
         if found:
             doc = build_outside_in(resources, found, datetime.now(UTC), allowlisted=allow)
             doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
-            self.submit_grift(doc)
+            ctx.submit_grift(doc)
         for item in unanswered:
-            self.record_warn(_SITE_UNANSWERED, "PROBE_UNANSWERED", f"No answer, left unobserved: {item}")
+            report.warn(_SITE_UNANSWERED, "PROBE_UNANSWERED", f"No answer, left unobserved: {item}")
         paths = sum(f.path_found for f in found)
-        self.summary = (
+        summary = (
             f"{len(found)} endpoints answered ({paths} reachable, {len(found) - paths} not); "
             f"{len(unanswered)} unanswered (unobserved, G7); probe allowlisted: {allow}."
         )
-        self.record_info(_SITE_DONE, "BATCH_SUBMITTED", self.summary)
+        report.set_summary(summary)
+        report.info(_SITE_DONE, "BATCH_SUBMITTED", summary)
