@@ -7,7 +7,7 @@ what only the AWS side knows:
 * **Tags by resource type.** For each aws_core type: how many resources there are, how many an observer rule covers
   (only those reach the method's inventory), how many carry declaring tags, and how many carry each tag. A tag the method
   reads but no resource carries is a gap the core Search cannot see, because the adapter fills a default: a missing
-  `AgencyScope` is declared multi-agency, for instance.
+  `AgencyScope` is declared `many`, for instance.
 * **AWS sources.** Whether each AWS service that can feed the method is on in the account (aws_core holds a node for it)
   and whether this adapter reads it yet. A service being on is a prerequisite; reading it is this adapter's work.
 """
@@ -55,7 +55,7 @@ SOURCES: tuple[Source, ...] = (
            "An AWS-computed public verdict on resource policies: a second inside-out observer.", False),
     Source("security_hub", "Security Hub", ("securityhub_hub", "securityhub_hub_v2"),
            "Control findings, read by the aws_findings collector. Resource criticality, a review signal for "
-           "MissionCritical, is not read yet.", True),
+           "MissionCriticality, is not read yet.", True),
     Source("guardduty", "GuardDuty", ("guardduty_detector",),
            "Threat findings: exploitation observed, which makes a finding LEV.", False),
     Source("inspector", "Amazon Inspector", ("inspector2_finding",),
