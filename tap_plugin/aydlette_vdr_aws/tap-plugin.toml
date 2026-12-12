@@ -27,4 +27,4 @@ status = "compatible"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in: depends_on closure + self, offline, credential-free."
-sha256 = "16bd104374b8321248e469ef6f5c12aa27c4498c92aa1d95a4a947976e17d141"
+sha256 = "e1216cc183bbc3d813bfacc7d5f96334f751159e2da1ce020656bdfac1a590a6"
