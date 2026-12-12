@@ -22,6 +22,13 @@ DIMS = {"fedramp.rule": "vdr"}
 BATCH_SOURCE = "plugins.aydlette_vdr_aws.collectors.aws_observer"
 
 
+def _highest(values: list[str | None], order: tuple[str, ...]) -> str | None:
+    """The highest of the members' values in `order` (lowest first), or None when any member states none."""
+    if not values or None in values:
+        return None
+    return max((v for v in values if v is not None), key=order.index)
+
+
 def build_document(
     resources: list[observe.Resource], edges: list[observe.Edge], now: datetime, prefix: str = ""
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -48,14 +55,15 @@ def build_document(
         groups[d.component or r.arn or r.entity_id].append(r)
     # Where the resources of one component disagree, each field takes the answer that cannot lower a rating. An intent or
     # data class they disagree on is left empty, so the declaration fails G5 and its findings stay worst case: picking
-    # one member's value would be the adapter guessing, and a wrong "internal" is the one guess that lengthens a deadline. Mission
-    # Critical is true if any member says so, and the scope is single-agency only if every member says so. Tag problems
+    # one member's value would be the adapter guessing, and a wrong "internal" is the one guess that lengthens a deadline. The
+    # tier is the highest any member states and the scope the widest; a member that states none leaves it unstated, which
+    # the method reads as critical and many agencies. Tag problems
     # and the notes on what was read from a legacy tag go into the declaration's note, so a reader of the grid sees why a
     # field is empty without rerunning the parser.
     for key, members in sorted(groups.items()):
         ds = [parsed[m.entity_id] for m in members]
         first = ds[0]
-        disagree = [f for f in ("exposure_intent", "data", "mission_critical", "agency_scope")
+        disagree = [f for f in ("exposure_intent", "data", "criticality", "agency_scope")
                     if any(getattr(d, f) != getattr(first, f) for d in ds)]  # fmt: skip
         problems = sorted({p for d in ds for p in d.problems}) + (
             [f"resources sharing Component={key} disagree on {', '.join(disagree)}"] if disagree else []
@@ -69,8 +77,8 @@ def build_document(
                      "exposure_intent": None if disagree else first.exposure_intent,
                      "exposure_rationale": first.exposure_rationale,
                      "data": [] if disagree else first.data,
-                     "mission_critical": any(d.mission_critical for d in ds),
-                     "agency_scope": "multi" if any(d.agency_scope != "single" for d in ds) else "single",
+                     "criticality": _highest([d.criticality for d in ds], tags.TIERS[::-1]),
+                     "agency_scope": _highest([d.agency_scope for d in ds], tags.SCOPES),
                      "classified_by": first.classified_by, "criticality_judged_by": first.criticality_judged_by,
                      "note": "; ".join([f"From AWS tags on {len(members)} resource(s)."] + problems + notes)},
         })  # fmt: skip

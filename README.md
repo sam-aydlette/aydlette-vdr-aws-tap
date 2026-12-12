@@ -31,10 +31,11 @@ Set these in the same Terraform or CloudFormation that creates the resource (`ta
 | `InternetReachable` | `true`, `false` | exposure intent when `ExposureIntent` is absent (below) |
 | `ExposureRationale` | one sentence | its rationale (REQ-IRV-1) |
 | `DataSensitivity` | `public`, `internal`, `pii`, `cui`, `pii+cui` | data class. Required: missing fails G5 |
-| `MissionCritical` | `true`, `false` | Mission Critical |
-| `AgencyScope` | `single`, `multi` | agency scope; missing is read as multi |
+| `MissionCriticality` | `critical`, `high`, `moderate`, `low` | criticality tier; missing is read as critical |
+| `MissionCritical` | `true`, `false` | older flag, read only without `MissionCriticality` (below) |
+| `AgencyScope` | `none`, `one`, `many` (`single`, `multi` read as `one`, `many`) | agency scope; missing is read as many |
 | `DataClassifiedBy` | a role | who classified the data; missing is published as not recorded |
-| `CriticalityJudgedBy` | a role | who judged mission criticality |
+| `CriticalityJudgedBy` | a role | who judged criticality; until it is recorded, the tier may be inherited along access |
 | `Component` | an inventory or template id | one declaration shared by every resource with the same value (REQ-IRV-7) |
 | `ReceivesFrom` | space-separated `sender:flags` | the declared flows into this component and what each carries (REQ-IRV-8, REQ-PAI-5) |
 | `FlowMetadataReason` | one sentence | why this component's `metadata` flows carry no data flags |
@@ -56,8 +57,8 @@ contradict, and the declaration then has no intent and fails G5: `false` with `p
 `false` with `public-backed` is consistent: a backed component is reached through a front door and has no direct path,
 which is how an inventory that tags direct reachability describes a bucket only its CDN reads.
 
-`MissionCriticality=high` is read as Mission Critical only when `MissionCritical` is
-absent, and the declaration's note says so. A value outside the vocabulary is dropped and reported, never coerced.
+`MissionCritical` is read only when `MissionCriticality` is absent: `true` is `critical`, and `false` states no tier,
+which the method reads as critical. The declaration's note says so. A value outside the vocabulary is dropped and reported, never coerced.
 
 Resources sharing a `Component` that disagree on intent or data class get no intent or data (G5) and a note naming the
 disagreement.
@@ -163,7 +164,7 @@ The Search `aydlette-aws-coverage` adds what only the AWS side knows to aydlette
 
 * **Tags by resource type.** For each aws_core type: resources, how many an observer rule covers, how many carry
   declaring tags, and how many carry each tag in the schema. A tag the adapter defaults shows here, though not in the
-  core Search. A missing `AgencyScope`, for example, is declared multi-agency.
+  core Search. A missing `AgencyScope`, for example, is read as many agencies.
 * **AWS sources.** For IAM Access Analyzer, Config (recorder and conformance packs), Security Hub, GuardDuty, Inspector,
   VPC Flow Logs, Network Access Analyzer and Organizations tag policies: whether each is on in the account (aws_core holds
   a node for it), and whether this adapter reads it yet.

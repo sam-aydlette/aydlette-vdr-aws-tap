@@ -101,7 +101,7 @@ def test_a_security_hub_finding_on_a_grid_is_rated_by_the_method():
     stray = node("aws_core__aws_s3_bucket", {"name": "fixture-stray", "bucket_arn": "arn:aws:s3:::fixture-stray"})
     decl = node("aydlette_vdr__declaration", {
         "source": "fixture", "declaration_key": "logs", "exposure_intent": "internal", "data": ["internal"],
-        "agency_scope": "single", "exposure_rationale": "Fixture: a log bucket."})  # fmt: skip
+        "agency_scope": "one", "exposure_rationale": "Fixture: a log bucket."})  # fmt: skip
     create_edge(decl, bucket, "DECLARES_COMPONENT__aydlette_vdr", {})
     seen = node("aydlette_vdr__observation", {
         "source": "fixture", "observation_key": "logs|inside-out", "observer": "inside-out", "kind": "internet-path",
@@ -165,7 +165,7 @@ def test_an_inspector_finding_projected_by_aws_core_is_rated_by_the_method():
     fn = node("aws_core__aws_lambda", {"name": "fixture-fn", "function_arn": fn_arn})
     decl = node("aydlette_vdr__declaration", {
         "source": "fixture", "declaration_key": "fn", "exposure_intent": "internal", "data": ["pii"],
-        "agency_scope": "multi", "exposure_rationale": "Fixture: a worker function."})  # fmt: skip
+        "agency_scope": "many", "exposure_rationale": "Fixture: a worker function."})  # fmt: skip
     create_edge(decl, fn, "DECLARES_COMPONENT__aydlette_vdr", {})
     seen = node("aydlette_vdr__observation", {
         "source": "fixture", "observation_key": "fn|inside-out", "observer": "inside-out", "kind": "internet-path",

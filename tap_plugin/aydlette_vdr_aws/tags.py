@@ -2,7 +2,7 @@
 
 Declarations live where AWS teams already manage resources: as tags, set in the same Terraform or CloudFormation that
 creates the resource. The keys extend the classification tags samaydlette.com already uses (DataSensitivity, AgencyScope)
-with the two the method needs and those tags cannot say: ExposureIntent and MissionCritical.
+and MissionCriticality) with the one the method needs and those tags cannot say: ExposureIntent.
 
 | Tag | Values | Method field |
 |---|---|---|
@@ -10,8 +10,9 @@ with the two the method needs and those tags cannot say: ExposureIntent and Miss
 | InternetReachable | true, false | exposure_intent when ExposureIntent is absent (see below) |
 | ExposureRationale | one sentence | exposure_rationale |
 | DataSensitivity | public, internal, pii, cui, or pii+cui | data (required; G5) |
-| MissionCritical | true, false | mission_critical |
-| AgencyScope | single, multi | agency_scope (missing = multi) |
+| MissionCriticality | critical, high, moderate, low | criticality (missing = critical) |
+| MissionCritical | true, false | criticality when MissionCriticality is absent (see below) |
+| AgencyScope | none, one, many (single, multi read as one, many) | agency_scope (missing = many) |
 | DataClassifiedBy | a role | classified_by (missing = not recorded) |
 | CriticalityJudgedBy | a role | criticality_judged_by (missing = not recorded) |
 | Component | an inventory component id | one declaration shared by every resource that carries it (REQ-IRV-7) |
@@ -36,9 +37,10 @@ traffic lands, and `true` with `internal`. `false` with `public-backed` is consi
 path of its own (Figure 6), which is what an inventory that tags direct reachability says of a bucket only its CDN can
 read. Accepting it cannot lower a rating, since public-backed claims more exposure than internal does.
 
-When `MissionCritical` is absent, `MissionCriticality=high`
-is read as Mission Critical and the declaration's note says so; any other value, or none, is not Mission Critical, because
-Mission Critical is a flag a person sets, not a default.
+`MissionCriticality` names the criticality tier. The older `MissionCritical` flag is read only when it is absent:
+`true` is `critical`, and `false` states no tier, which the method reads as critical (the worst case), because "not
+critical" does not say which lower tier a person meant. Either way the declaration's note says so. `AgencyScope` values
+`single` and `multi`, which samaydlette.com already uses, are read as `one` and `many`, and the note says so too.
 
 A value outside the vocabulary is dropped and reported, never coerced, so the gap shows as G5.
 """
@@ -50,12 +52,15 @@ from dataclasses import dataclass, field
 EXPOSURE = ("public-edge", "public-backed", "internal")
 DATA = ("public", "internal", "pii", "cui")
 SCHEMA_KEYS = (
-    "ExposureIntent", "ExposureRationale", "DataSensitivity", "MissionCritical", "AgencyScope", "DataClassifiedBy",
+    "ExposureIntent", "ExposureRationale", "DataSensitivity", "MissionCriticality", "AgencyScope", "DataClassifiedBy",
     "CriticalityJudgedBy", "Component", "ReceivesFrom", "FlowMetadataReason",
 )  # fmt: skip
-#: A resource carrying any of these declares itself a component; InternetReachable and MissionCriticality are the keys
-#: samaydlette.com already used, read when the schema's own key is absent.
-DECLARING_KEYS = (*SCHEMA_KEYS, "InternetReachable", "MissionCriticality")
+#: A resource carrying any of these declares itself a component; InternetReachable and MissionCritical are older keys,
+#: read when the schema's own key is absent.
+DECLARING_KEYS = (*SCHEMA_KEYS, "InternetReachable", "MissionCritical")
+TIERS = ("critical", "high", "moderate", "low")
+SCOPES = ("none", "one", "many")
+SCOPE_ALIASES = {"single": "one", "multi": "many"}
 #: Types that are themselves where internet traffic lands: InternetReachable=true on one is public-edge.
 FRONT_DOOR_TYPES = frozenset({
     "cloudfront_distribution", "apigateway_http_api", "apigateway_rest_api", "apigateway_stage",
@@ -75,7 +80,7 @@ class TagDeclaration:
     exposure_intent: str | None = None
     exposure_rationale: str | None = None
     data: list[str] = field(default_factory=list)
-    mission_critical: bool = False
+    criticality: str | None = None
     agency_scope: str | None = None
     classified_by: str | None = None
     criticality_judged_by: str | None = None
@@ -179,23 +184,30 @@ def parse(tags: dict[str, str] | None, prefix: str = "", entity_type: str | None
     else:
         d.problems.append("no DataSensitivity tag")
 
-    mc = _get(t, "MissionCritical", prefix)
-    if mc is not None:
-        if mc.lower() in ("true", "false"):
-            d.mission_critical = mc.lower() == "true"
+    tier = _get(t, "MissionCriticality", prefix)
+    if tier is not None:
+        if tier.lower() in TIERS:
+            d.criticality = tier.lower()
         else:
-            d.problems.append(f"MissionCritical={mc!r} is not true or false")
+            d.problems.append(f"MissionCriticality={tier!r} is not critical, high, moderate or low")
     else:
-        legacy = _get(t, "MissionCriticality", prefix)
-        if legacy:
-            d.mission_critical = legacy.lower() == "high"
-            d.notes.append(f"Mission Critical read from MissionCriticality={legacy} (no MissionCritical tag)")
+        legacy = _get(t, "MissionCritical", prefix)
+        if legacy is not None and legacy.lower() == "true":
+            d.criticality = "critical"
+            d.notes.append("criticality read as critical from MissionCritical=true (no MissionCriticality tag)")
+        elif legacy is not None and legacy.lower() == "false":
+            d.notes.append("MissionCritical=false states no tier: read as critical (no MissionCriticality tag)")
+        elif legacy is not None:
+            d.problems.append(f"MissionCritical={legacy!r} is not true or false")
 
     scope = _get(t, "AgencyScope", prefix)
-    if scope in ("single", "multi"):
-        d.agency_scope = scope
+    if scope and scope.lower() in SCOPES:
+        d.agency_scope = scope.lower()
+    elif scope and scope.lower() in SCOPE_ALIASES:
+        d.agency_scope = SCOPE_ALIASES[scope.lower()]
+        d.notes.append(f"AgencyScope={scope} read as {d.agency_scope}")
     elif scope:
-        d.problems.append(f"AgencyScope={scope!r} is not single or multi")
+        d.problems.append(f"AgencyScope={scope!r} is not none, one or many")
     d.classified_by = _get(t, "DataClassifiedBy", prefix)
     d.criticality_judged_by = _get(t, "CriticalityJudgedBy", prefix)
     d.component = _get(t, "Component", prefix)

@@ -16,13 +16,13 @@ def R(t, eid="r1", fields=None, cfg=None, tg=None, arn=None):  # noqa: N802
 
 @pytest.mark.spec("req-aydlette-vdr-aws-tags-1")
 def test_full_tag_set_parses():
-    d = tags.parse({"ExposureIntent": "public-backed", "DataSensitivity": "pii+cui", "MissionCritical": "true",
-                    "AgencyScope": "single", "DataClassifiedBy": "privacy-officer", "Component": "api"})  # fmt: skip
-    assert (d.exposure_intent, d.data, d.mission_critical, d.agency_scope, d.component, d.problems) == (
+    d = tags.parse({"ExposureIntent": "public-backed", "DataSensitivity": "pii+cui", "MissionCriticality": "high",
+                    "AgencyScope": "one", "DataClassifiedBy": "privacy-officer", "Component": "api"})  # fmt: skip
+    assert (d.exposure_intent, d.data, d.criticality, d.agency_scope, d.component, d.problems) == (
         "public-backed",
         ["cui", "pii"],
-        True,
-        "single",
+        "high",
+        "one",
         "api",
         [],
     )
@@ -32,7 +32,22 @@ def test_full_tag_set_parses():
 def test_internet_reachable_is_read_as_intent_when_exposure_intent_is_absent():
     d = tags.parse({"InternetReachable": "false", "DataSensitivity": "public", "MissionCriticality": "high"})
     assert d.exposure_intent == "internal" and not d.problems
-    assert d.mission_critical and any("InternetReachable=false" in n for n in d.notes)
+    assert d.criticality == "high" and any("InternetReachable=false" in n for n in d.notes)
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-tags-10")
+def test_the_older_tags_are_read_without_lowering_anything():
+    """MissionCritical=true is critical, =false states no tier (read as critical), and single and multi are one and
+    many. MissionCriticality, where present, is the statement."""
+    d = tags.parse({"ExposureIntent": "internal", "DataSensitivity": "internal", "MissionCritical": "true",
+                    "AgencyScope": "single"})  # fmt: skip
+    assert (d.criticality, d.agency_scope, d.problems) == ("critical", "one", [])
+    d = tags.parse({"ExposureIntent": "internal", "DataSensitivity": "internal", "MissionCritical": "false",
+                    "AgencyScope": "multi"})  # fmt: skip
+    assert (d.criticality, d.agency_scope) == (None, "many") and any("read as critical" in n for n in d.notes)
+    d = tags.parse({"ExposureIntent": "internal", "DataSensitivity": "internal", "MissionCritical": "true",
+                    "MissionCriticality": "low"})  # fmt: skip
+    assert d.criticality == "low"
 
 
 @pytest.mark.parametrize(
@@ -70,8 +85,10 @@ def test_exposure_intent_wins_and_a_contradiction_is_reported():
 
 @pytest.mark.spec("req-aydlette-vdr-aws-tags-5")
 def test_bad_values_are_dropped_and_reported():
-    d = tags.parse({"ExposureIntent": "public", "DataSensitivity": "public+pii", "AgencyScope": "all"})
-    assert d.exposure_intent is None and d.data == [] and d.agency_scope is None and len(d.problems) == 3
+    d = tags.parse({"ExposureIntent": "public", "DataSensitivity": "public+pii", "AgencyScope": "all",
+                    "MissionCriticality": "vital"})  # fmt: skip
+    assert d.exposure_intent is None and d.data == [] and d.agency_scope is None and d.criticality is None
+    assert len(d.problems) == 4
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-inside-out-1")

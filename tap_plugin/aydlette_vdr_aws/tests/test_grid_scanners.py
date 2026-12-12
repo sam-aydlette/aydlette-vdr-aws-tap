@@ -121,7 +121,7 @@ def test_findings_with_no_declared_resource_take_the_worst_case_from_either_sour
     untagged, root = r[I_FRAMEWORK_UNTAGGED], r[C_ROOT_MFA]
     for row in (untagged, root):
         assert (row["resolved"], row["irv_basis"]) == (False, "unresolved (fail-safe)")
-        assert row["needs"] == {"c": "high", "i": "high", "a": "high"} and row["agency_scope"] == "multi"
+        assert row["criticality"] == "critical" and row["agency_scope"] == "many"
         assert row["column"] == "lev_irv"
     assert untagged["lev_basis"] == "prediction 0.21 >= theta 0.1"  # a CVE: the feed still decides exploitability
     assert root["lev_basis"] == "no check record in force (fail-safe)"  # a control: nothing to read, and no record
@@ -129,4 +129,4 @@ def test_findings_with_no_declared_resource_take_the_worst_case_from_either_sour
     # A control finding on a declared, public-backed function is resolved, and still worst case on exploitability.
     runtime = r[C_RUNTIME_ORDERS]
     assert runtime["resolved"] and runtime["lev"] and runtime["lev_basis"] == "no check record in force (fail-safe)"
-    assert runtime["technical_impact_basis"] == "severity fallback (medium)"
+    assert runtime["band_basis"] == "severity fallback (medium)"

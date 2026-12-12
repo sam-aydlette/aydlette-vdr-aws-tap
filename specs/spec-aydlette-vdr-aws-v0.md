@@ -37,7 +37,7 @@ Statuses follow the core spec: an acceptance criterion is `Implemented` only whe
 
 | RID | Name | Status | Notes |
 | --- | --- | :---: | --- |
-| req-aydlette-vdr-aws-tags | [Declarations From Tags](#declarations-from-tags) | In Development | ExposureIntent (or InternetReachable), DataSensitivity, MissionCritical, AgencyScope and the deciders, as tags; bad values dropped and reported. |
+| req-aydlette-vdr-aws-tags | [Declarations From Tags](#declarations-from-tags) | In Development | ExposureIntent (or InternetReachable), DataSensitivity, MissionCriticality (or MissionCritical), AgencyScope and the deciders, as tags; bad values dropped and reported. |
 | req-aydlette-vdr-aws-inside-out | [Inside-Out Rules](#inside-out-rules) | In Development | One rule per resource type over aws_core's facts; a rule that cannot answer emits nothing, never a guess. |
 | req-aydlette-vdr-aws-flows | [Flows](#flows) | In Development | Configured flows (CloudFront origins, INVOKES_LAMBDA) are observed; ReceivesFrom tags declare flows and what they carry. |
 | req-aydlette-vdr-aws-access | [Access](#access) | Implemented | Who holds an IAM role or customer-managed policy, from trust policies, `ASSUMES_ROLE` and `ATTACHES_POLICY`; emitted only when every holder is on the grid. |
@@ -59,7 +59,7 @@ A resource declares itself with tags set in the same Terraform or CloudFormation
 
 - **REQ-IRV-1**: Every inventory component MUST declare exposure_intent as public-edge, public-backed or internal, with a one-sentence rationale. There is no default.
 - **REQ-IRV-7**: A resource created from a template MUST carry the template’s identifier and MUST inherit its exposure intent, classification and flows. A resource with neither a template identifier nor an exact match MUST be unresolved.
-- **REQ-PAI-3**: Every component MUST declare its data classification (public, internal, or one or both of PII and CUI), MAY carry the Mission Critical flag, and SHOULD declare its agency scope. A missing data classification MUST fail G5. A missing scope MUST be treated as multi-agency. Each declaration MUST name who classified its data and who judged its criticality. A missing name MUST be published as not recorded.
+- **REQ-PAI-3**: Every component MUST declare its data classification (public, internal, or one or both of PII and CUI), and SHOULD declare its criticality (critical, high, moderate or low) and its agency scope (none, one or many). A missing data classification MUST fail G5. A missing criticality MUST be treated as critical, and a missing scope as many agencies. A component that holds PII or CUI MUST be rated critical. Each declaration MUST name who classified its data and who judged its criticality. A missing name MUST be published as not recorded.
 
 #### Implementation
 
@@ -77,6 +77,7 @@ A resource declares itself with tags set in the same Terraform or CloudFormation
 | req-aydlette-vdr-aws-tags-6 | Only tagged resources are declared | Implemented | REQ-IRV-1:  | `test_only_tagged_resources_are_declared` |
 | req-aydlette-vdr-aws-tags-7 | A Component tag shares one declaration | Implemented | REQ-IRV-7:  | `test_resources_sharing_a_component_get_one_declaration` |
 | req-aydlette-vdr-aws-tags-8 | A disagreeing Component declares nothing | Implemented | REQ-IRV-7:  | `test_a_component_whose_resources_disagree_declares_nothing_and_says_why` |
+| req-aydlette-vdr-aws-tags-10 | The older tags never lower a rating | Implemented | REQ-PAI-3: `MissionCritical=true` is critical and `false` states no tier, read as critical; `AgencyScope` single and multi are one and many; `MissionCriticality`, where set, is the statement. | `test_the_older_tags_are_read_without_lowering_anything` |
 | req-aydlette-vdr-aws-tags-9 | Removed tags retire their declarations | Backlog | When a tag or resource is removed, its declaration and flows leave the grid. | Known gap: the collector only adds and updates. |
 
 ### Inside-Out Rules
@@ -281,7 +282,7 @@ AWS-native findings reach the method through `compliance_core`. The collector `a
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
 | req-aydlette-vdr-aws-findings-1 | Inspector findings reach the method | Implemented | REQ-SRC-1: An active Inspector finding, projected by aws_core, appears as a compliance finding with a CVE-keyed vulnerability record and its CVSS vector, carried by its resource, and the method rates it. | `test_an_inspector_finding_projected_by_aws_core_is_rated_by_the_method` |
-| req-aydlette-vdr-aws-findings-2 | Criticality is a review signal | Backlog | An inferred Very High or High criticality on a resource without MissionCritical opens a queue item; it never sets or lowers a declaration. | Needs Security Hub GetResourcesV2 in aws_core. |
+| req-aydlette-vdr-aws-findings-2 | Criticality is a review signal | Backlog | An inferred Very High or High criticality on a resource without MissionCriticality opens a queue item; it never sets or lowers a declaration. | Needs Security Hub GetResourcesV2 in aws_core. |
 | req-aydlette-vdr-aws-findings-3 | GuardDuty is observed exploitation | Backlog | REQ-LEV-1: A GuardDuty finding on a component's resource marks its findings' exploitation as observed. |  |
 | req-aydlette-vdr-aws-findings-4 | A failed, active control is an open finding | Implemented | REQ-SRC-1: FAILED, ACTIVE and not RESOLVED is open; anything else is resolved; SUPPRESSED stays open; other products' findings are skipped. | `test_a_failed_active_control_is_open_and_anything_else_is_resolved`, `test_findings_forwarded_from_other_products_are_skipped` |
 | req-aydlette-vdr-aws-findings-5 | A finding keeps its resources, control, severity and detection time | Implemented | REQ-SRC-1: one carrier edge per concerned resource, one vulnerability record per control, the severity label as finding facts, and Security Hub's first-observed time. | `test_a_finding_keeps_its_resources_control_severity_and_detection_time`, `test_a_finding_with_no_control_or_severity_gets_no_record_or_facts` |

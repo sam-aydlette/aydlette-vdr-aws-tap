@@ -26,7 +26,7 @@ from .observe import AWS, Resource
 TAG_KEYS: dict[str, str] = {
     "ExposureIntent|InternetReachable": "exposure_intent",
     "DataSensitivity": "data",
-    "MissionCritical|MissionCriticality": "mission_critical",
+    "MissionCriticality|MissionCritical": "criticality",
     "AgencyScope": "agency_scope",
     "DataClassifiedBy": "classified_by",
     "CriticalityJudgedBy": "criticality_judged_by",

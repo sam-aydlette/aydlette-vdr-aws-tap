@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Tags declare the method's new impact inputs. `MissionCriticality` (critical, high, moderate, low) is the criticality
+  tier; the older `MissionCritical=true` reads as critical and `false` as no tier, which the method reads as critical.
+  `AgencyScope` is none, one or many, and single and multi are read as one and many. Resources sharing a `Component`
+  take the highest tier and the widest scope. Needs aydlette_vdr with migration `0003_criticality`.
+
 Configuration findings get LEV or NLEV from check records and the holders on the grid, as aydlette_vdr's "When the flaw
 is a setting" requires.
 
