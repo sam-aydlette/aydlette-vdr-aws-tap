@@ -19,7 +19,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    # TAP v0.6.1.
-    uses: unified-systems-com/tap/.github/workflows/plugin-ci.yml@62c4606957377f05692d46e86e4c96badd1c303c
+    # TAP v0.7.0.
+    uses: unified-systems-com/tap/.github/workflows/plugin-ci.yml@0be182ce83aa2a9a2620d3342d456b13b5fa18b1
     with:
       plugin_slug: aydlette_vdr_aws
