@@ -9,17 +9,19 @@ Internet paths (kind ``internet-path``):
 | Resource | Path when | Rule |
 |---|---|---|
 | CloudFront distribution | enabled | cloudfront-enabled |
-| API Gateway HTTP or WebSocket API | the default execute-api endpoint is not disabled | apigw-execute-api-endpoint |
+| API Gateway HTTP or WebSocket API | the default execute-api endpoint is not disabled; no answer when it is, since a custom domain's mappings are not read | apigw-execute-api-endpoint |
 | API Gateway REST API | the endpoint type is not PRIVATE | apigw-rest-endpoint-type |
 | Lambda function URL | it exists (auth type is recorded: IAM auth limits callers, not reach) | lambda-function-url |
 | Lambda function | it has a function URL; otherwise it is reached only through what invokes it | lambda-url-or-invoker |
 | Cognito user pool | always: its auth endpoints are public by design | cognito-public-endpoints |
 | Load balancer | scheme internet-facing | lb-scheme |
-| EC2 instance | a public IP and a security group open to 0.0.0.0/0 or ::/0 | ec2-public-ip-open-sg |
-| S3 bucket | block public access off, and a bucket policy allowing any principal without a condition | s3-public-policy |
+| EC2 instance | a public IPv4 or IPv6 address and a security group (named in its configuration) open to 0.0.0.0/0 or ::/0; no answer when a group is not on the grid | ec2-public-ip-open-sg |
+| S3 bucket | block public access off, and AWS evaluates the policy as public or a statement allows any principal without a condition; no answer when the policy read failed or ACLs are not ignored (ACLs are not collected) | s3-public-policy |
 | Any resource with a resource policy | the policy allows any principal without a condition | public-resource-policy |
 | API Gateway stage | the answer for the API it deploys (`DEPLOYS_API`) | apigw-stage-of-api |
 | IAM user | a console password (login profile): the AWS sign-in page is on the internet | iam-console-password |
+| IAM role | its trust policy lets any AWS principal assume it without a condition | iam-role-public-trust |
+| A type in POLICY_NOT_COLLECTED | no answer: its resource policy is not collected | (none) |
 | A type in NO_PUBLIC_ENDPOINT | no path, unless its resource policy is public | aws-api-only |
 
 Configured flows (kind ``flow``): a CloudFront origin to its S3 bucket or API Gateway API, and an `INVOKES_LAMBDA` edge
@@ -35,7 +37,7 @@ the method's Modified Privileges Required. Answered only for resources reached b
 
 No answer when the route authorization types were not read, when a REST API invokes the function (its method
 authorization is not read), or when only AWS services invoke it: a scheduled function's input is what it fetches, which
-no ingress rule speaks to. A function's resource policy is not collected by aws_core; the evidence says so.
+no ingress rule speaks to. A function's resource policy is read with the other resource policies.
 
 Access (kind ``access``): who holds access to an IAM role or a customer-managed policy, for a check whose precondition
 is a credential (`access_holders`). One observation per holder, the holder as its source; a policy attached to nothing
@@ -57,6 +59,7 @@ import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from urllib.parse import unquote
 
@@ -83,6 +86,9 @@ class Resource:
     fields: dict[str, Any]
     configuration: dict[str, Any]
     tags: dict[str, str] | None
+    # When aws_core last read the resource from AWS (the grid's last_observed_at). An observation built on it is as old
+    # as the oldest resource it rests on, not as new as the adapter's run (REQ-IRV-3).
+    observed_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -103,6 +109,25 @@ class Found:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+#: Types that can carry a resource policy aws_core does not collect. Their policy could open a path, so the observer
+#: cannot say "no path" for them and gives no answer: the resource stays unobserved and the gap shows as G7.
+POLICY_NOT_COLLECTED: frozenset[str] = frozenset(
+    AWS + t for t in ("kms_key", "dynamodb_table", "secrets_manager_secret", "kinesis_stream", "ecr_repository")
+)
+
+
+def _slot(cfg: dict[str, Any], name: str) -> dict[str, Any] | None:
+    """One hydrated read aws_core stored (`status` ok, absent, denied or error), or None when it made none."""
+    hydrate = cfg.get("_hydrate") or {}
+    slot = hydrate.get(name) if isinstance(hydrate, dict) else None
+    return slot if isinstance(slot, dict) else None
+
+
+def _read(slot: dict[str, Any] | None) -> bool:
+    """Whether a hydrated read answered: it returned the setting, or AWS said there is none."""
+    return slot is not None and slot.get("status") in ("ok", "absent")
+
+
 def _policy_docs(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """Every resource-policy document aws_core stored in a resource's configuration (hydrated or inline)."""
     docs: list[dict[str, Any]] = []
@@ -120,6 +145,9 @@ def _policy_docs(cfg: dict[str, Any]) -> list[dict[str, Any]]:
 
     for key in ("Policy", "policy", "ResourcePolicy"):
         take(cfg.get(key))
+    attributes = cfg.get("Attributes")  # SNS keeps its topic policy among the topic's attributes
+    if isinstance(attributes, dict):
+        take(attributes.get("Policy"))
     hydrate = cfg.get("_hydrate") or {}
     if isinstance(hydrate, dict):
         for entry in hydrate.values():
@@ -187,6 +215,10 @@ def internet_path(r: Resource, ctx: dict[str, Any]) -> Found | None:
         )
     if t in (AWS + "apigateway_http_api",):
         disabled = bool(cfg.get("DisableExecuteApiEndpoint"))
+        if disabled:
+            # The default endpoint is off, which usually means a custom domain serves the API. Its mappings are not
+            # read, so the observer cannot say "no path".
+            return None
         return Found(
             r.entity_id,
             "internet-path",
@@ -241,14 +273,24 @@ def internet_path(r: Resource, ctx: dict[str, Any]) -> Found | None:
             return None
         return Found(r.entity_id, "internet-path", scheme == "internet-facing", "lb-scheme", f"scheme {scheme}")
     if t == AWS + "ec2_instance":
-        open_rules = [rule for sg in ctx.get("instance_sgs", {}).get(r.entity_id, []) for rule in _open_to_internet(sg)]
-        found = bool(f.get("public_ip")) and bool(open_rules)
+        named = [g.get("GroupId") for g in cfg.get("SecurityGroups") or [] if isinstance(g, dict)]
+        groups = [str(g) for g in named if g]
+        if len(groups) != len(named):
+            return None  # a group without an id: no answer
+        by_group = ctx.get("security_groups", {})
+        if not groups or any(g not in by_group for g in groups):
+            return None  # the instance's groups, or one of them, are not on the grid: no answer
+        open_rules = [rule for g in groups for rule in _open_to_internet(by_group[g])]
+        ipv6 = [a.get("Ipv6Address") for ni in cfg.get("NetworkInterfaces") or [] if isinstance(ni, dict)
+                for a in ni.get("Ipv6Addresses") or [] if isinstance(a, dict)]  # fmt: skip
+        public = bool(f.get("public_ip") or cfg.get("PublicIpAddress")) or bool(ipv6)
         return Found(
             r.entity_id,
             "internet-path",
-            found,
+            public and bool(open_rules),
             "ec2-public-ip-open-sg",
-            f"public_ip={f.get('public_ip') or 'none'}; security-group rules open to the internet: {open_rules or 'none'}",
+            f"public_ip={f.get('public_ip') or cfg.get('PublicIpAddress') or 'none'}; ipv6={ipv6 or 'none'}; "
+            f"groups {', '.join(groups)}; rules open to the internet: {open_rules or 'none'}",
         )
     if t == AWS + "s3_bucket":
         blocked = f.get("public_access_blocked")
@@ -256,12 +298,23 @@ def internet_path(r: Resource, ctx: dict[str, Any]) -> Found | None:
             return Found(r.entity_id, "internet-path", False, "s3-public-policy", "block public access is on")
         if blocked is None:
             return None  # the block state was not read: no answer
+        status = _slot(cfg, "policy_status")
+        if status is not None and status.get("status") == "ok":
+            if ((status.get("data") or {}).get("PolicyStatus") or {}).get("IsPublic") is True:
+                return Found(r.entity_id, "internet-path", True, "s3-public-policy",
+                             "AWS evaluates the bucket policy as public (GetBucketPolicyStatus IsPublic)")  # fmt: skip
+        if not _read(_slot(cfg, "policy")):
+            return None  # the bucket policy read failed or was not made: no answer
+        bpa = ((_slot(cfg, "public_access_block") or {}).get("data") or {}).get("PublicAccessBlockConfiguration") or {}
+        if bpa.get("IgnorePublicAcls") is not True:
+            return None  # ACLs can grant public access and are not collected: no answer
         return Found(
             r.entity_id,
             "internet-path",
             False,
             "s3-public-policy",
-            "block public access is off, but no statement grants any principal without a condition",
+            "block public access is off, but public ACLs are ignored and no statement grants any principal without a "
+            "condition",
         )
     if t == AWS + "apigateway_stage":
         api = ctx.get("stage_api", {}).get(r.entity_id)
@@ -289,6 +342,28 @@ def internet_path(r: Resource, ctx: dict[str, Any]) -> Found | None:
                 "iam-console-password",
                 f"user {r.name} has a console password (login profile); the AWS sign-in page is on the internet",
             )
+    if t == AWS + "iam_role":
+        trust = _trust_document(cfg)
+        if trust is None:
+            return None  # the trust policy was not read: no answer
+        anyone = [
+            str(st.get("Sid") or n)
+            for n, st in enumerate(_as_list(trust.get("Statement")))
+            if isinstance(st, dict) and st.get("Effect") == "Allow" and not st.get("Condition")
+            and (st.get("Principal") == "*" or (isinstance(st.get("Principal"), dict)
+                                                and st["Principal"].get("AWS") in ("*", ["*"])))
+        ]  # fmt: skip
+        if anyone:
+            return Found(
+                r.entity_id,
+                "internet-path",
+                True,
+                "iam-role-public-trust",
+                f"trust policy lets any AWS principal assume role {r.name} without a condition (statements "
+                f"{', '.join(anyone)})",
+            )
+    if t in POLICY_NOT_COLLECTED:
+        return None  # its resource policy is not collected: no answer
     if t in NO_PUBLIC_ENDPOINT:
         return Found(
             r.entity_id,

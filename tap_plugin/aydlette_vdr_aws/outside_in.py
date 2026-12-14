@@ -10,7 +10,7 @@ is attributed to its hostname, REQ-IRV-11) and sends one `GET /`.
 | S3 replies `AccessDenied` | no path: the S3 front door answers everyone, the bucket does not |
 | S3 redirects | followed once to the region S3 names (`x-amz-bucket-region`); unresolved, no answer |
 | execute-api replies 403 `Forbidden` | no path: the answer of a disabled default endpoint |
-| The name does not resolve, or the connection is refused | no path |
+| The name does not resolve, or the connection is refused | no path (an EC2 address refusing 443: no answer, its open ports may be others) |
 | Timeout, network unreachable, any other error | no answer: the component stays unobserved and G7 shows it |
 
 A failed probe is never read as "no path": that would let a broken network lower a rating. The probe tests reachability,
@@ -21,7 +21,10 @@ Endpoints come from aws_core's facts:
 | Resource | Hostnames probed |
 |---|---|
 | CloudFront distribution | its domain name and every alias |
-| API Gateway HTTP API, and each stage (through `DEPLOYS_API`) | the execute-api endpoint |
+| API Gateway HTTP API, and each stage (through `DEPLOYS_API`) | the execute-api endpoint, at the stage's path (`/` for `$default`, else `/<stage>/`) |
+| API Gateway REST API | `<id>.execute-api.<region>.amazonaws.com` |
+| API Gateway custom domain name | the domain name |
+| EC2 instance with a public IP | the address |
 | Lambda function URL, and its function | the URL's host |
 | Cognito user pool with a domain | `<domain>.auth.<region>.amazoncognito.com`, path `/login` |
 | ALB / ELB | its DNS name |
@@ -50,7 +53,7 @@ class Target:
     entity_id: str
     host: str
     path: str = "/"
-    kind: str = "https"  # https | s3 | execute-api
+    kind: str = "https"  # https | s3 | execute-api | ec2
 
 
 @dataclass(frozen=True)
@@ -92,6 +95,9 @@ def targets(resources: list[Resource], edges: list[Edge]) -> list[Target]:
             out += [Target(r.entity_id, h) for h in dict.fromkeys(h for h in hosts if h)]
         elif t in (AWS + "apigateway_http_api", AWS + "apigateway_rest_api"):
             h = _host(f.get("api_endpoint") or cfg.get("ApiEndpoint"))
+            region = (f.get("rest_api_arn") or r.arn or "").split(":")[3:4]
+            if not h and f.get("rest_api_id") and region and region[0]:
+                h = f"{f['rest_api_id']}.execute-api.{region[0]}.amazonaws.com"
             if h:
                 api_host[r.entity_id] = h
                 out.append(Target(r.entity_id, h, kind="execute-api"))
@@ -107,6 +113,13 @@ def targets(resources: list[Resource], edges: list[Edge]) -> list[Target]:
             domain, region = f.get("domain") or cfg.get("Domain"), (r.arn or "").split(":")[3:4]
             if domain and region:
                 out.append(Target(r.entity_id, f"{domain}.auth.{region[0]}.amazoncognito.com", "/login"))
+        elif t == AWS + "apigateway_domain_name":
+            if r.name:
+                out.append(Target(r.entity_id, r.name))
+        elif t == AWS + "ec2_instance":
+            ip = f.get("public_ip") or cfg.get("PublicIpAddress")
+            if ip:
+                out.append(Target(r.entity_id, str(ip), kind="ec2"))
         elif t in (AWS + "alb", AWS + "elb"):
             if f.get("dns_name"):
                 out.append(Target(r.entity_id, str(f["dns_name"])))
@@ -118,7 +131,9 @@ def targets(resources: list[Resource], edges: list[Edge]) -> list[Target]:
             out.append(Target(r.entity_id, host, f"/{f.get('name') or r.name}/", kind="s3"))
     for e in edges:
         if e.edge_type == "DEPLOYS_API__aws_core" and e.target in api_host and e.source in by_id:
-            out.append(Target(e.source, api_host[e.target], kind="execute-api"))
+            stage = by_id[e.source].fields.get("stage_name") or (by_id[e.source].configuration or {}).get("StageName")
+            path = "/" if stage in (None, "", "$default") else f"/{stage}/"
+            out.append(Target(e.source, api_host[e.target], path, kind="execute-api"))
     return out
 
 
@@ -189,6 +204,8 @@ def verdict(target: Target, reply: Reply) -> bool | None:
         if target.kind == "execute-api" and reply.status == 403 and b'"Forbidden"' in reply.body:
             return False
         return True
+    if target.kind == "ec2" and reply.error == "refused":
+        return None  # 443 refused says nothing about the instance's other open ports
     if reply.error in ("nxdomain", "refused"):
         return False
     return None

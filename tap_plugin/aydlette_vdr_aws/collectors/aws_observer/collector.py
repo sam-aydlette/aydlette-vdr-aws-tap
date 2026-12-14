@@ -1,8 +1,9 @@
 """The AWS observer collector: declarations from tags, inside-out observations and configured flows, from aws_core.
 
 A derived collector. Its input is aws_core's nodes on the grid, not AWS. It calls no AWS API and needs no credential, so
-it is only as fresh as the last aws_core sweep: each observation's `observed_at` is the time this collector ran, and
-the sweep time of the facts it read is in the batch description. Run it after every aws_core sweep.
+it is only as fresh as the last aws_core sweep: each inside-out observation's `observed_at` is the oldest time aws_core
+last read the resources it rests on (the grid's `last_observed_at`), so a stale sweep reads as stale (G7). Run it after
+every aws_core sweep.
 
 It writes one GRIFT batch:
 
@@ -21,6 +22,7 @@ Resources no rule covers are counted in the run summary and left unobserved, so 
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -30,7 +32,7 @@ from tap_cares.collectors import CollectorBase
 
 from tap_grid.grift.upgrade import build_header
 from tap_grid.gryphon import read_scope
-from tap_grid.models import BaseModel
+from tap_grid.models import BaseModel, Entity
 
 from ... import observe
 from ...build import build_document
@@ -40,7 +42,6 @@ if TYPE_CHECKING:
 
 EDGE_TYPES = (
     "INVOKES_LAMBDA__aws_core",
-    "REFERENCES_SECURITY_GROUP__aws_core",
     "DEPLOYS_API__aws_core",
     "AUTHENTICATES_VIA_USER_POOL__aws_core",
     "ASSUMES_ROLE__aws_core",
@@ -86,6 +87,14 @@ def load_resources(*, db_alias: str = "default") -> tuple[list[observe.Resource]
                 arn=_arn(row, cfg), fields=fields, configuration=cfg,
                 tags=getattr(row, "tags", None) if isinstance(getattr(row, "tags", None), dict) else None,
             ))  # fmt: skip
+    # When aws_core last read each node: the batch that last observed it, else the grid's last write.
+    read = {
+        str(pk): seen or written
+        for pk, seen, written in Entity.objects.using(db_alias)
+        .filter(pk__in=[r.entity_id for r in out])
+        .values_list("pk", "last_observed_at", "updated_at")
+    }
+    out = [replace(r, observed_at=read.get(r.entity_id)) for r in out]
     rel = read_scope.edge_relation(scope, db_alias=db_alias).filter(edge_type__in=EDGE_TYPES)
     edges = [
         observe.Edge(t, str(a), str(b)) for t, a, b in rel.values_list("edge_type", "from_entity_id", "to_entity_id")

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- An inside-out observation is dated by the oldest time aws_core last read the resources it rests on (the grid's
+  `last_observed_at`), not by the observer's run, so facts from a stale sweep fail G7 instead of reading as fresh.
+- The observer no longer answers "no path" where it did not read what could open one. No answer (G7) for a bucket
+  whose policy read failed or whose ACLs are not ignored, an HTTP API whose default endpoint is off (a custom domain
+  may serve it), an instance whose security groups are not on the grid, and the types whose resource policy aws_core
+  does not collect (KMS, DynamoDB, Secrets Manager, Kinesis, ECR). It now reads an SNS topic's policy from its
+  attributes, AWS's own bucket-policy evaluation, an instance's groups from its configuration (the edge it read was
+  never emitted) and IPv6 addresses, and treats a role any AWS principal can assume as a path.
+- The outside-in probe also targets REST APIs, each API stage at its own path, custom domain names and EC2 instances
+  with a public IP. An instance refusing port 443 gets no answer, not "no path".
 - Tags declare the method's new impact inputs. `MissionCriticality` (critical, high, moderate, low) is the criticality
   tier; the older `MissionCritical=true` reads as critical and `false` as no tier, which the method reads as critical.
   `AgencyScope` is none, one or many, and single and multi are read as one and many. Resources sharing a `Component`

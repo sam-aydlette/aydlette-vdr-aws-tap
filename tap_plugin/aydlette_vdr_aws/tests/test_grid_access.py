@@ -73,6 +73,10 @@ class Account:
         from ..build import build_document
         from ..collectors.aws_observer.collector import load_resources
 
+        from tap_grid.models import Entity
+
+        # aws_core read these resources at the fixture's clock, not at the wall-clock time the nodes were written.
+        Entity.objects.filter(entity_type__startswith="aws_core__").update(last_observed_at=NOW - timedelta(hours=1))
         resources, edges = load_resources()
         doc, counts = build_document(resources, edges, NOW - timedelta(hours=1))
         doc["metadata"] = build_header(doc)

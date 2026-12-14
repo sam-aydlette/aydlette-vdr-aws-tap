@@ -119,16 +119,24 @@ def build_document(
                               for r in resources if r.entity_type == observe.AWS + "lambda_function_url"},
         "invokers": defaultdict(list),
         "api_pools": defaultdict(list),
-        "instance_sgs": defaultdict(list),
+        # Security groups by id: an instance names its groups in its own configuration (aws_core's
+        # REFERENCES_SECURITY_GROUP runs from a group rule to a group, not from an instance).
+        "security_groups": {r.configuration.get("GroupId"): r.configuration for r in resources
+                            if isinstance(r.configuration, dict) and r.configuration.get("GroupId")
+                            and r.configuration.get("IpPermissions") is not None},
         "stage_api": {e.source: by_id[e.target] for e in edges if e.edge_type == "DEPLOYS_API__aws_core" and e.target in by_id},
     }  # fmt: skip
     for e in edges:
-        if e.edge_type == "REFERENCES_SECURITY_GROUP__aws_core" and e.target in by_id:
-            ctx["instance_sgs"][e.source].append(by_id[e.target].configuration or {})
         if e.edge_type == "INVOKES_LAMBDA__aws_core" and e.source in by_id:
             ctx["invokers"][e.target].append(by_id[e.source])
         if e.edge_type == "AUTHENTICATES_VIA_USER_POOL__aws_core" and e.target in by_id:
             ctx["api_pools"][e.source].append(by_id[e.target])
+
+    def read_at(found: observe.Found) -> str:
+        """The oldest time aws_core read the resources the observation rests on; the run's time only when no resource
+        carries one (a loader that supplies none, as in unit tests)."""
+        times = [by_id[i].observed_at for i in (found.target, found.source) if i in by_id and by_id[i].observed_at]
+        return min(t for t in times if t is not None).isoformat() if times else stamp
 
     def observation(found: observe.Found, key: str) -> None:
         node_key = {"source": SOURCE, "observation_key": key}
@@ -136,7 +144,7 @@ def build_document(
             "entity": {"ref": f"o{len(nodes)}", "entity_type": OBSERVATION, "name": f"inside-out {found.kind} {key}"[:255],
                        "dimensions": dict(DIMS)},
             "node": {**node_key, "observer": "inside-out", "kind": found.kind, "path_found": found.path_found,
-                     "observed_at": stamp, "allowlisted": None, "method": found.method, "evidence": found.evidence},
+                     "observed_at": read_at(found), "allowlisted": None, "method": found.method, "evidence": found.evidence},
         })  # fmt: skip
         k = {"entity_type": OBSERVATION, "key": node_key}
         edge(k, found.target, "OBSERVES_COMPONENT__aydlette_vdr")

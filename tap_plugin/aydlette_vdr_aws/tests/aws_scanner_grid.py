@@ -104,6 +104,10 @@ def observe() -> dict[str, Any]:
     from ..build import build_document, build_outside_in
     from ..collectors.aws_observer.collector import load_resources
 
+    from tap_grid.models import Entity
+
+    # aws_core read these resources at the fixture's clock, not at the wall-clock time the nodes were written.
+    Entity.objects.filter(entity_type__startswith="aws_core__").update(last_observed_at=NOW)
     resources, edges = load_resources()
     doc, counts = build_document(resources, edges, NOW)
     doc["metadata"] = build_header(doc)  # as the collector does before it submits

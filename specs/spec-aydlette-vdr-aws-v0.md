@@ -101,11 +101,11 @@ Each rule answers one question for one type: can a request from the internet rea
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
 | req-aydlette-vdr-aws-inside-out-1 | CloudFront enabled is a path | Implemented |  | `test_cloudfront_enabled_is_a_path` |
-| req-aydlette-vdr-aws-inside-out-2 | A disabled execute-api endpoint is no path | Implemented |  | `test_http_api_with_execute_endpoint_disabled_has_no_path` |
+| req-aydlette-vdr-aws-inside-out-2 | A disabled execute-api endpoint gets no answer | Implemented | REQ-IRV-3: a custom domain usually serves an API whose default endpoint is off, and domain mappings are not read, so the observer cannot say "no path". | `test_http_api_with_execute_endpoint_disabled_gets_no_answer` |
 | req-aydlette-vdr-aws-inside-out-3 | Lambda: a function URL is a path | Implemented |  | `test_lambda_without_url_has_no_path_with_url_has_one` |
 | req-aydlette-vdr-aws-inside-out-4 | S3: block public access and a public policy | Implemented |  | `test_s3_block_public_access_and_public_policy` |
 | req-aydlette-vdr-aws-inside-out-5 | A conditioned or service-principal policy is not public | Implemented |  | `test_conditioned_or_service_principal_policy_is_not_public` |
-| req-aydlette-vdr-aws-inside-out-6 | EC2 needs a public IP and an open security group | Implemented |  | `test_ec2_needs_public_ip_and_open_sg` |
+| req-aydlette-vdr-aws-inside-out-6 | EC2 needs a public address and an open security group | Implemented | The groups are the ones the instance's configuration names (aws_core emits no instance-to-group edge); a public IPv4 or IPv6 address counts; a group not on the grid gives no answer. | `test_ec2_needs_public_ip_and_open_sg`, `test_ec2_with_a_group_not_on_the_grid_gets_no_answer` |
 | req-aydlette-vdr-aws-inside-out-7 | An unknown type gets no answer | Implemented | REQ-IRV-3:  | `test_unknown_type_gets_no_answer` |
 | req-aydlette-vdr-aws-inside-out-8 | API-only types have no path | Implemented |  | `test_api_only_types_have_no_path` |
 | req-aydlette-vdr-aws-inside-out-9 | A stage takes its API's answer | Implemented |  | `test_stage_takes_its_apis_answer` |
@@ -113,6 +113,9 @@ Each rule answers one question for one type: can a request from the internet rea
 | req-aydlette-vdr-aws-inside-out-11 | Re-evaluate on change events | Backlog | REQ-IRV-12:  | The collector runs on a schedule. |
 | req-aydlette-vdr-aws-inside-out-12 | A console password is an internet path | Implemented | An IAM user with a console password (login profile) has an internet path: the AWS sign-in page is on the internet. Without one it is API-only; a login profile not read gives no answer. | `test_a_console_password_is_an_internet_path` |
 | req-aydlette-vdr-aws-inside-out-13 | A console user tagged internal is undeclared exposure | Implemented | REQ-IRV-1: On a grid, a console user declared internal fails G4 until its declaration says it is reachable. | `test_a_console_user_tagged_internal_is_undeclared_exposure` (grid) |
+| req-aydlette-vdr-aws-inside-out-14 | An S3 answer rests on reads that answered | Implemented | REQ-IRV-3: a bucket whose policy read failed, or whose ACLs are not ignored (ACLs are not collected), gets no answer; AWS's own evaluation (`GetBucketPolicyStatus` IsPublic) is a path. | `test_an_s3_bucket_whose_policy_read_failed_or_acls_count_gets_no_answer`, `test_aws_evaluating_a_bucket_policy_as_public_is_a_path` |
+| req-aydlette-vdr-aws-inside-out-15 | A resource policy that is not collected gives no answer | Implemented | KMS keys, DynamoDB tables, Secrets Manager secrets, Kinesis streams and ECR repositories can carry a resource policy aws_core does not collect, so they get no answer (G7). An SNS topic's policy is read from its attributes. | `test_a_type_whose_resource_policy_is_not_collected_gets_no_answer`, `test_an_sns_topic_policy_among_its_attributes_is_read` |
+| req-aydlette-vdr-aws-inside-out-16 | A role any AWS principal can assume is a path | Implemented | A trust policy that allows any AWS principal without a condition lets anyone with an AWS account assume the role from the internet. | `test_a_role_any_aws_principal_can_assume_is_a_path` |
 
 ### Flows
 ----
@@ -217,6 +220,7 @@ For every resource with an internet endpoint the probe opens a TLS connection to
 | req-aydlette-vdr-aws-outside-in-3 | Failures stay unanswered | Implemented | Any hostname answering is a path; a failed probe leaves the component unanswered, never no path. | `test_any_hostname_answering_is_a_path_and_failures_stay_unanswered` |
 | req-aydlette-vdr-aws-outside-in-4 | Allowlisting is recorded | Implemented | T42: An outside-in probe runs from an allowlisted address. Then: The result is marked allowlisted. | `test_outside_in_batch_is_keyed_apart_from_inside_out_and_records_allowlisting`, `test_allowlisted_comes_from_the_environment` |
 | req-aydlette-vdr-aws-outside-in-5 | An S3 redirect is followed once, never a path | Implemented |  | `test_an_s3_redirect_is_followed_once_and_never_read_as_a_path` |
+| req-aydlette-vdr-aws-outside-in-6 | REST APIs, stages, domain names and public instances are targets | Implemented | REQ-IRV-3: a REST API is probed at `<id>.execute-api.<region>.amazonaws.com`, a stage at its own path, a custom domain name at its name, and an EC2 instance at its public IP. An instance refusing 443 gets no answer, since its open ports may be others. | `test_rest_apis_stages_domain_names_and_public_instances_are_targets` |
 
 ### GRIFT Batches
 ----
@@ -224,7 +228,7 @@ RID: `req-aydlette-vdr-aws-batch`
 
 Status: `Implemented`
 
-Each collector submits one GRIFT batch. Declarations, flows and observations have natural keys built from ARNs and `Component` values, so a rerun updates the same nodes. Every observation carries its observer, method, time and evidence.
+Each collector submits one GRIFT batch. Declarations, flows and observations have natural keys built from ARNs and `Component` values, so a rerun updates the same nodes. Every observation carries its observer, method, time and evidence. An inside-out observation's time is the oldest time aws_core last read the resources it rests on, not the adapter's run, so a stale sweep stays stale.
 
 #### Implementation
 
@@ -237,6 +241,7 @@ Each collector submits one GRIFT batch. Declarations, flows and observations hav
 | req-aydlette-vdr-aws-batch-1 | Observations cover paths and configured flows | Implemented |  | `test_observations_cover_paths_and_configured_flows` |
 | req-aydlette-vdr-aws-batch-2 | Identities are stable across runs | Implemented |  | `test_identities_are_stable_across_runs` |
 | req-aydlette-vdr-aws-batch-3 | Every edge starts at a node in the batch | Implemented |  | `test_every_edge_starts_at_a_node_in_the_batch` |
+| req-aydlette-vdr-aws-batch-4 | An observation is as old as the facts it rests on | Implemented | REQ-IRV-3: inside-out collection runs "against live state … at least once a day". An inside-out observation is dated by the oldest `last_observed_at` of the resources it reads (target, and sender or holder), so facts from a sweep older than the freshness window fail G7 instead of reading as fresh. | `test_an_observation_is_dated_by_when_aws_core_read_its_resources` |
 
 ### AWS Coverage
 ----

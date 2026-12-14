@@ -98,8 +98,10 @@ def test_cloudfront_enabled_is_a_path():
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-inside-out-2")
-def test_http_api_with_execute_endpoint_disabled_has_no_path():
-    assert not observe.internet_path(R("apigateway_http_api", cfg={"DisableExecuteApiEndpoint": True}), {}).path_found
+def test_http_api_with_execute_endpoint_disabled_gets_no_answer():
+    # A custom domain may serve it, and domain mappings are not read.
+    assert observe.internet_path(R("apigateway_http_api", cfg={"DisableExecuteApiEndpoint": True}), {}) is None
+    assert observe.internet_path(R("apigateway_http_api", cfg={"DisableExecuteApiEndpoint": False}), {}).path_found
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-inside-out-3")
@@ -119,6 +121,31 @@ def test_s3_block_public_access_and_public_policy():
     assert f.path_found and f.method == "public-resource-policy"
 
 
+def _bucket(policy=None, status=None, ignore_acls=True):
+    hydrate = {"public_access_block": {"status": "ok", "data": {"PublicAccessBlockConfiguration": {
+        "IgnorePublicAcls": ignore_acls}}}}  # fmt: skip
+    if policy is not None:
+        hydrate["policy"] = policy
+    if status is not None:
+        hydrate["policy_status"] = {"status": "ok", "data": {"PolicyStatus": {"IsPublic": status}}}
+    return R("s3_bucket", fields={"public_access_blocked": False}, cfg={"_hydrate": hydrate})
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-inside-out-14")
+def test_an_s3_bucket_whose_policy_read_failed_or_acls_count_gets_no_answer():
+    assert observe.internet_path(_bucket({"status": "denied", "op": "GetBucketPolicy"}), {}) is None
+    assert observe.internet_path(_bucket(), {}) is None  # no policy read at all
+    assert observe.internet_path(_bucket({"status": "absent"}, ignore_acls=False), {}) is None
+    f = observe.internet_path(_bucket({"status": "absent"}), {})
+    assert f is not None and not f.path_found
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-inside-out-14")
+def test_aws_evaluating_a_bucket_policy_as_public_is_a_path():
+    f = observe.internet_path(_bucket({"status": "denied"}, status=True), {})
+    assert f is not None and f.path_found and "IsPublic" in f.evidence
+
+
 @pytest.mark.spec("req-aydlette-vdr-aws-inside-out-5")
 def test_conditioned_or_service_principal_policy_is_not_public():
     pol = {"Statement": [{"Effect": "Allow", "Principal": {"Service": "cloudfront.amazonaws.com"}, "Action": "s3:GetObject"},
@@ -131,11 +158,20 @@ def test_ec2_needs_public_ip_and_open_sg():
     sg = {
         "IpPermissions": [{"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]
     }
-    inst = R("ec2_instance", fields={"public_ip": "1.2.3.4"})
-    assert observe.internet_path(inst, {"instance_sgs": {"r1": [sg]}}).path_found
-    assert not observe.internet_path(
-        R("ec2_instance", fields={"public_ip": None}), {"instance_sgs": {"r1": [sg]}}
-    ).path_found
+    ctx = {"security_groups": {"sg-1": sg}}
+    named = {"SecurityGroups": [{"GroupId": "sg-1"}]}
+    assert observe.internet_path(R("ec2_instance", fields={"public_ip": "1.2.3.4"}, cfg=named), ctx).path_found
+    assert not observe.internet_path(R("ec2_instance", fields={"public_ip": None}, cfg=named), ctx).path_found
+    v6 = {**named, "NetworkInterfaces": [{"Ipv6Addresses": [{"Ipv6Address": "2600::1"}]}]}
+    assert observe.internet_path(R("ec2_instance", cfg=v6), ctx).path_found  # an IPv6 address is public
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-inside-out-6")
+def test_ec2_with_a_group_not_on_the_grid_gets_no_answer():
+    cfg = {"SecurityGroups": [{"GroupId": "sg-1"}, {"GroupId": "sg-gone"}]}
+    assert observe.internet_path(R("ec2_instance", fields={"public_ip": "1.2.3.4"}, cfg=cfg),
+                                 {"security_groups": {"sg-1": {"IpPermissions": []}}}) is None  # fmt: skip
+    assert observe.internet_path(R("ec2_instance", fields={"public_ip": "1.2.3.4"}), {}) is None
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-inside-out-7")
@@ -145,8 +181,33 @@ def test_unknown_type_gets_no_answer():
 
 @pytest.mark.spec("req-aydlette-vdr-aws-inside-out-8")
 def test_api_only_types_have_no_path():
-    f = observe.internet_path(R("dynamodb_table"), {})
+    f = observe.internet_path(R("sqs_queue"), {})
     assert not f.path_found and f.method == "aws-api-only"
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-inside-out-15")
+@pytest.mark.parametrize("t", sorted(t.removeprefix(AWS) for t in observe.POLICY_NOT_COLLECTED))
+def test_a_type_whose_resource_policy_is_not_collected_gets_no_answer(t):
+    assert observe.internet_path(R(t), {}) is None
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-inside-out-15")
+def test_an_sns_topic_policy_among_its_attributes_is_read():
+    pol = {"Statement": [{"Effect": "Allow", "Principal": {"AWS": "*"}, "Action": "sns:Publish"}]}
+    f = observe.internet_path(R("sns_topic", cfg={"Attributes": {"Policy": json.dumps(pol)}}), {})
+    assert f.path_found and f.method == "public-resource-policy"
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-inside-out-16")
+def test_a_role_any_aws_principal_can_assume_is_a_path():
+    anyone = {"AssumeRolePolicyDocument": {"Statement": [{"Effect": "Allow", "Principal": {"AWS": "*"},
+                                                          "Action": "sts:AssumeRole"}]}}  # fmt: skip
+    f = observe.internet_path(R("iam_role", cfg=anyone), {})
+    assert f.path_found and f.method == "iam-role-public-trust"
+    conditioned = json.loads(json.dumps(anyone))
+    conditioned["AssumeRolePolicyDocument"]["Statement"][0]["Condition"] = {"StringEquals": {"sts:ExternalId": "x"}}
+    assert not observe.internet_path(R("iam_role", cfg=conditioned), {}).path_found
+    assert observe.internet_path(R("iam_role"), {}) is None  # trust policy not read
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-flows-1")
