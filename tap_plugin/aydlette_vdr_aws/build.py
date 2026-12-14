@@ -30,9 +30,14 @@ def _highest(values: list[str | None], order: tuple[str, ...]) -> str | None:
 
 
 def build_document(
-    resources: list[observe.Resource], edges: list[observe.Edge], now: datetime, prefix: str = ""
+    resources: list[observe.Resource],
+    edges: list[observe.Edge],
+    now: datetime,
+    prefix: str = "",
+    earlier_access: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The GRIFT batch and the run's counts. Pure apart from the inputs."""
+    """The GRIFT batch and the run's counts. Pure apart from the inputs. `earlier_access` maps the observation key of
+    each access observation an earlier run wrote to its entity id: one this run does not write again is deleted."""
     stamp = now.isoformat()
     nodes: list[dict[str, Any]] = []
     out_edges: list[dict[str, Any]] = []
@@ -183,10 +188,19 @@ def build_document(
         holder_key = ((holder.arn if holder else None) or found.source) if found.source else ""
         observation(found, f"{target_key}|access|{holder_key}")
         counts["access_holders" if found.path_found else "access_no_holder"] += 1
+    # An access answer an earlier run gave and this one does not is deleted, not left to age out: while identity policies
+    # are withheld, an old answer could still let a decided credential record clear a finding (REQ-LEV-11).
+    written = {n["node"]["observation_key"] for n in nodes if n["entity"]["entity_type"] == OBSERVATION}
+    retired = [
+        {"entity_id": eid, "entity_type": OBSERVATION, "reason": "the observer no longer gives this access answer"}
+        for key, eid in sorted((earlier_access or {}).items())
+        if key not in written
+    ]
+    counts["access_retired"] = len(retired)
 
     counts["declared_but_no_rule"] = sum(uncovered.values())
     title = f"AWS observer ({counts['declarations']} declarations, {counts['paths_found'] + counts['no_path']} paths, {counts['flows']} flows)"
-    doc = {
+    doc: dict[str, Any] = {
         "metadata": {},
         "_reserved": {},
         "batches": [
@@ -212,6 +226,13 @@ def build_document(
             }
         ],
     }
+    if retired:
+        doc["batches"][0]["deletes"] = {
+            "on_missing": "ignore",
+            "on_tombstoned": "ignore",
+            "edges": [],
+            "nodes": retired,
+        }
     return doc, {**counts, "uncovered_declared_types": dict(uncovered)}
 
 

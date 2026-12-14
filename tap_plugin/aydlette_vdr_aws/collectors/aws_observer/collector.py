@@ -35,7 +35,7 @@ from tap_grid.gryphon import read_scope
 from tap_grid.models import BaseModel, Entity
 
 from ... import observe
-from ...build import build_document
+from ...build import SOURCE, build_document
 
 if TYPE_CHECKING:
     from tap_cares.run_context import CollectionContext
@@ -102,6 +102,14 @@ def load_resources(*, db_alias: str = "default") -> tuple[list[observe.Resource]
     return out, edges
 
 
+def load_earlier_access(*, db_alias: str = "default") -> dict[str, str]:
+    """The access observations this observer wrote earlier and that are still live, by observation key."""
+    from tap_plugin.aydlette_vdr.models import Observation
+
+    rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, Observation, db_alias=db_alias)
+    return {k: str(e) for k, e in rel.filter(source=SOURCE, kind="access").values_list("observation_key", "entity_id")}
+
+
 class AwsObserverCollector(CollectorBase):
     """Turns aws_core's facts into the method's declarations and inside-out observations."""
 
@@ -125,14 +133,15 @@ class AwsObserverCollector(CollectorBase):
             report.set_summary(summary)
             report.info(_SITE_NOTHING, "NOTHING_TO_DO", summary)
             return
-        doc, counts = build_document(resources, edges, datetime.now(UTC))
+        doc, counts = build_document(resources, edges, datetime.now(UTC), earlier_access=load_earlier_access())
         doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
         ctx.submit_grift(doc)
         summary = (
             f"{counts.get('declarations', 0)} declarations over {counts.get('declared_resources', 0)} tagged resources; "
             f"{counts.get('paths_found', 0)} internet paths, {counts.get('no_path', 0)} without; {counts.get('flows', 0)} flows; "
             f"{counts.get('access_holders', 0)} access holders, {counts.get('access_no_holder', 0)} policies nobody holds, "
-            f"{counts.get('access_withheld', 0)} roles and policies withheld (identity policies not collected); "
+            f"{counts.get('access_withheld', 0)} roles and policies withheld (identity policies not collected), "
+            f"{counts.get('access_retired', 0)} earlier access answers deleted; "
             f"{counts.get('declared_flows', 0)} declared flows ({counts.get('flows_unresolved_sender', 0)} ReceivesFrom senders "
             f"not found); {counts.get('declared_but_no_rule', 0)} declared resources no rule covers (unobserved, G7)."
         )

@@ -187,3 +187,15 @@ def test_access_answers_are_withheld_while_identity_policies_are_not_collected()
     doc, counts = build.build_document([exec_role, policy], [], NOW)
     assert not [n for n in nodes_of(doc, build.OBSERVATION) if n["node"]["kind"] == "access"]
     assert counts["access_withheld"] == 2 and not counts.get("access_holders")
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-7")
+def test_an_access_answer_not_given_again_is_deleted():
+    role = R("iam_role", "exec", cfg={"AssumeRolePolicyDocument": {"Statement": []}})
+    earlier = {"exec-role|access|": "0190a0a0-0000-7000-8000-000000000001"}
+    doc, counts = build.build_document([role], [], NOW, earlier_access=earlier)
+    (gone,) = doc["batches"][0]["deletes"]["nodes"]
+    assert gone["entity_id"] == "0190a0a0-0000-7000-8000-000000000001" and gone["entity_type"] == build.OBSERVATION
+    assert counts["access_retired"] == 1
+    _, counts = build.build_document([role], [], NOW)
+    assert counts["access_retired"] == 0
