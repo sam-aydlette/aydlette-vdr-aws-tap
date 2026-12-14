@@ -54,8 +54,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/sam-aydlette/aydlette-vdr-tap",
-          "rev": "2a5309157e8617180c1f299259a300910736bc71",
-          "commit": "2a5309157e8617180c1f299259a300910736bc71"
+          "rev": "0edca3ca90e40306e1915685035770c0e0334877",
+          "commit": "0edca3ca90e40306e1915685035770c0e0334877"
         }
       },
       {
