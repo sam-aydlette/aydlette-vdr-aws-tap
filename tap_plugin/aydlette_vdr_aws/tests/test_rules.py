@@ -334,7 +334,7 @@ def role(eid, *statements):
 
 def holders(resources, edges):
     out: dict[str, set] = {}
-    for f in observe.access_holders(resources, edges):
+    for f in observe.trust_and_attachment_holders(resources, edges):
         assert f.kind == "access"
         out.setdefault(f.target, set())
         if f.source:
@@ -401,5 +401,5 @@ def test_a_policy_is_held_by_what_it_is_attached_to_and_by_whoever_holds_that():
         "p-user": {"dev"},
         "p-none": set(),  # attached to nothing: one observation with no holder
     }
-    (nobody,) = [f for f in observe.access_holders(resources, edges) if f.target == "p-none"]
+    (nobody,) = [f for f in observe.trust_and_attachment_holders(resources, edges) if f.target == "p-none"]
     assert not nobody.path_found and nobody.source is None

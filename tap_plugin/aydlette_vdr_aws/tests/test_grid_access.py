@@ -133,8 +133,21 @@ def test_a_seeded_proposal_is_published_and_not_in_force(acct: Account):
     assert row["check"]["record"]["precondition"] == "credential" and not row["check"]["record"]["in_force"]
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-access-7")
+def test_without_identity_policies_a_decided_credential_record_stays_lev(acct: Account):
+    counts = acct.observe()
+    assert not counts.get("access_holders") and counts["access_withheld"] >= 2
+    acct.decide("KMS.1")
+    acct.finding("policy", "KMS.1")
+    row = acct.rows()["policy|KMS.1"]
+    assert row["lev"], row["lev_basis"]  # the holders are unresolved: the fail-safe (REQ-LEV-11)
+
+
 @pytest.mark.spec("req-aydlette-vdr-aws-access-6")
-def test_a_decided_record_is_checked_against_the_holders_the_observer_found(acct: Account):
+def test_a_decided_record_is_checked_against_the_holders_the_observer_found(acct: Account, monkeypatch):
+    from tap_plugin.aydlette_vdr_aws import observe
+
+    monkeypatch.setattr(observe, "IDENTITY_POLICIES_COLLECTED", True)  # as once aws_core collects them
     counts = acct.observe()
     assert counts["access_holders"] == 3  # the role is held by the function; the policy by the role and the function
     acct.decide("KMS.1")

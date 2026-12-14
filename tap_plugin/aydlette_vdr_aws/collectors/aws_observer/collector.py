@@ -131,7 +131,8 @@ class AwsObserverCollector(CollectorBase):
         summary = (
             f"{counts.get('declarations', 0)} declarations over {counts.get('declared_resources', 0)} tagged resources; "
             f"{counts.get('paths_found', 0)} internet paths, {counts.get('no_path', 0)} without; {counts.get('flows', 0)} flows; "
-            f"{counts.get('access_holders', 0)} access holders, {counts.get('access_no_holder', 0)} policies nobody holds; "
+            f"{counts.get('access_holders', 0)} access holders, {counts.get('access_no_holder', 0)} policies nobody holds, "
+            f"{counts.get('access_withheld', 0)} roles and policies withheld (identity policies not collected); "
             f"{counts.get('declared_flows', 0)} declared flows ({counts.get('flows_unresolved_sender', 0)} ReceivesFrom senders "
             f"not found); {counts.get('declared_but_no_rule', 0)} declared resources no rule covers (unobserved, G7)."
         )

@@ -159,7 +159,7 @@ An inside-out `access` observation names one holder of access to an IAM role or 
 
 #### Implementation
 
-`observe.py` (`access_holders`); `build.py`; `collectors/aws_observer/` (reads `ASSUMES_ROLE` and `ATTACHES_POLICY`).
+`observe.py` (`access_holders`, withheld by `IDENTITY_POLICIES_COLLECTED`; `trust_and_attachment_holders`); `build.py`; `collectors/aws_observer/` (reads `ASSUMES_ROLE` and `ATTACHES_POLICY`).
 
 #### Acceptance Criteria
 
@@ -171,6 +171,7 @@ An inside-out `access` observation names one holder of access to an IAM role or 
 | req-aydlette-vdr-aws-access-4 | A policy is held by what it is attached to | Implemented | REQ-LEV-11: Attached to a role, held by the role and its holders; to a user, by the user; to nothing, one observation with no holder; to a group, to an unresolved role, or with attachments that do not match its count, no answer. | `test_a_policy_is_held_by_what_it_is_attached_to_and_by_whoever_holds_that` |
 | req-aydlette-vdr-aws-access-5 | Access observations are keyed by target and holder | Implemented | One observation per (target, holder), the holder as `OBSERVES_SENDER`, stable across runs, counted in the run. | `test_access_observations_are_keyed_by_target_and_holder` |
 | req-aydlette-vdr-aws-access-6 | A decided record is checked against the observed holders | Implemented | REQ-LEV-11: On a grid, with a `credential` record decided, a policy finding is NLEV while neither holder has an open LEV finding, and LEV, naming it, once its function has one. | `test_a_decided_record_is_checked_against_the_holders_the_observer_found` (grid) |
+| req-aydlette-vdr-aws-access-7 | Access answers are withheld while identity policies are not collected | Implemented | REQ-LEV-11: aws_core does not collect identity-policy documents, inline policies or group membership (unified-systems-com/aws-core-tap#358), so holders read from trust policies and attachments can be too few. No access answer is emitted, the run counts the roles and policies withheld, and a decided credential record stays LEV. Rows access-1 to access-6 test the resolution kept for when they are collected. | `test_access_answers_are_withheld_while_identity_policies_are_not_collected`, `test_without_identity_policies_a_decided_credential_record_stays_lev` (grid) |
 
 ### Unauthenticated Ingress
 ----

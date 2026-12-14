@@ -173,6 +173,10 @@ def build_document(
         )
         counts["flows"] += 1
 
+    if not observe.IDENTITY_POLICIES_COLLECTED:
+        counts["access_withheld"] = sum(
+            1 for r in resources if r.entity_type in (observe.AWS + "iam_role", observe.AWS + "iam_policy")
+        )
     for found in observe.access_holders(resources, edges):
         dst, holder = by_id.get(found.target), by_id.get(found.source or "")
         target_key = (dst.arn if dst else None) or found.target

@@ -139,7 +139,8 @@ def test_unauth_ingress_observations_are_built_for_the_api_and_the_function_it_i
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-access-5")
-def test_access_observations_are_keyed_by_target_and_holder():
+def test_access_observations_are_keyed_by_target_and_holder(monkeypatch):
+    monkeypatch.setattr(build.observe, "IDENTITY_POLICIES_COLLECTED", True)  # as once aws_core collects them
     fn = R("lambda", "fn")
     exec_role = R("iam_role", "exec", cfg={"AssumeRolePolicyDocument": {"Statement": [
         {"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}]}})  # fmt: skip
@@ -176,3 +177,13 @@ def test_an_observation_is_dated_by_when_aws_core_read_its_resources():
     for key, when in stamps.items():
         assert when in {swept.isoformat(), (swept - timedelta(hours=1)).isoformat()}, key
     assert all(stamps[k] == (swept - timedelta(hours=1)).isoformat() for k in flows)  # oldest of sender and receiver
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-7")
+def test_access_answers_are_withheld_while_identity_policies_are_not_collected():
+    exec_role = R("iam_role", "exec", cfg={"AssumeRolePolicyDocument": {"Statement": [
+        {"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}]}})  # fmt: skip
+    policy = R("iam_policy", "unused", cfg={"AttachmentCount": 0})
+    doc, counts = build.build_document([exec_role, policy], [], NOW)
+    assert not [n for n in nodes_of(doc, build.OBSERVATION) if n["node"]["kind"] == "access"]
+    assert counts["access_withheld"] == 2 and not counts.get("access_holders")

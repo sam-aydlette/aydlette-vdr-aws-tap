@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Access answers are withheld: aws_core does not collect identity-policy documents, inline policies or group
+  membership (aws-core-tap#358), so holders read from trust policies alone can be too few. Credential preconditions
+  stay unresolved, which the method reads as LEV. The run counts the roles and policies withheld.
 - An inside-out observation is dated by the oldest time aws_core last read the resources it rests on (the grid's
   `last_observed_at`), not by the observer's run, so facts from a stale sweep fail G7 instead of reading as fresh.
 - The observer no longer answers "no path" where it did not read what could open one. No answer (G7) for a bucket

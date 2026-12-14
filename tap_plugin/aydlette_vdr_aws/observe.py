@@ -40,7 +40,9 @@ authorization is not read), or when only AWS services invoke it: a scheduled fun
 no ingress rule speaks to. A function's resource policy is read with the other resource policies.
 
 Access (kind ``access``): who holds access to an IAM role or a customer-managed policy, for a check whose precondition
-is a credential (`access_holders`). One observation per holder, the holder as its source; a policy attached to nothing
+is a credential (`access_holders`). **Withheld today:** aws_core does not collect identity-policy documents, inline
+policies or group membership (aws-core-tap#358), so the holders below can be too few and no access answer is emitted
+(IDENTITY_POLICIES_COLLECTED). The resolution is kept for when it does. One observation per holder, the holder as its source; a policy attached to nothing
 gets one observation with no holder. Only a complete answer is emitted. A role is resolved when every principal its trust
 policy names is on the grid: a user or role named by ARN, or a service whose resources aws_core shows assuming the role
 (`ASSUMES_ROLE`) from a type that edge covers. A role that trusts an identity provider, an account, a wildcard, a
@@ -545,7 +547,19 @@ def _role_trust(
     return holders, f"trust policy names {', '.join(sorted(set(named))) or 'nobody'}"
 
 
+#: Whether aws_core collects identity-policy documents, inline policies and group membership. Until it does
+#: (unified-systems-com/aws-core-tap#358), a holder list read from trust policies and attachments alone can be too short:
+#: an identity policy can grant sts:AssumeRole, iam:PassRole or an escalation action to someone else. So no access answer
+#: is emitted, and every credential precondition stays unresolved, which the method reads as LEV (REQ-LEV-11).
+IDENTITY_POLICIES_COLLECTED = False
+
+
 def access_holders(resources: list[Resource], edges: list[Edge]) -> list[Found]:
+    """Access observations, or none while identity policies are not collected (IDENTITY_POLICIES_COLLECTED)."""
+    return trust_and_attachment_holders(resources, edges) if IDENTITY_POLICIES_COLLECTED else []
+
+
+def trust_and_attachment_holders(resources: list[Resource], edges: list[Edge]) -> list[Found]:
     """Access observations for IAM roles and customer-managed policies, or none for one that cannot be resolved (above)."""
     by_id = {r.entity_id: r for r in resources}
     by_arn = {
