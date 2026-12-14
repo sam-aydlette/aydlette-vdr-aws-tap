@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+Moves the adapter to TAP 0.7 and closes the adapter's gaps from the 2026-12-12 review. Requires TAP 0.7.0 or later,
+aydlette_vdr 0.3.0, aws_core 0.10.4, compliance_core 0.9.2 and computing_core 0.13.0. Access answers are withheld until
+aws_core collects identity policies (aws-core-tap#358).
 
 - Access answers are withheld: aws_core does not collect identity-policy documents, inline policies or group
   membership (aws-core-tap#358), so holders read from trust policies alone can be too few. Credential preconditions
