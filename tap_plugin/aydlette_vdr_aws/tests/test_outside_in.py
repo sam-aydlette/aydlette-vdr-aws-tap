@@ -45,6 +45,35 @@ def test_targets_cover_every_endpoint_by_hostname():
     }
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-outside-in-6")
+def test_rest_apis_stages_domain_names_and_public_instances_are_targets():
+    rest = R(
+        "apigateway_rest_api", "rest", arn="arn:aws:apigateway:us-east-2::/restapis/r1", fields={"rest_api_id": "r1"}
+    )
+    named = R("apigateway_stage", "prod", fields={"stage_name": "prod"})
+    default = R("apigateway_stage", "default", cfg={"StageName": "$default"})
+    domain = R("apigateway_domain_name", "dn")
+    domain = Resource(domain.entity_id, domain.entity_type, "api.example.com", domain.arn, {}, {}, None)
+    vm = R("ec2_instance", "vm", fields={"public_ip": "203.0.113.7"})
+    private = R("ec2_instance", "private", fields={"public_ip": None})
+    edges = [Edge("DEPLOYS_API__aws_core", "prod", "rest"), Edge("DEPLOYS_API__aws_core", "default", "rest")]
+    got = {
+        (t.entity_id, t.host, t.path, t.kind)
+        for t in outside_in.targets([rest, named, default, domain, vm, private], edges)
+    }
+    host = "r1.execute-api.us-east-2.amazonaws.com"
+    assert got == {
+        ("rest", host, "/", "execute-api"),
+        ("prod", host, "/prod/", "execute-api"),
+        ("default", host, "/", "execute-api"),
+        ("dn", "api.example.com", "/", "https"),
+        ("vm", "203.0.113.7", "/", "ec2"),
+    }
+    ec2 = Target("vm", "203.0.113.7", kind="ec2")
+    assert outside_in.verdict(ec2, Reply(error="refused")) is None  # another port may be the open one
+    assert outside_in.verdict(ec2, Reply(status=400)) is True
+
+
 @pytest.mark.spec("req-aydlette-vdr-aws-outside-in-2")
 def test_verdicts():
     https, s3, api = Target("x", "h"), Target("x", "h", kind="s3"), Target("x", "h", kind="execute-api")

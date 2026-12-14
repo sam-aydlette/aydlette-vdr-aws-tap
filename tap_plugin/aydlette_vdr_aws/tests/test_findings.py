@@ -123,7 +123,7 @@ def test_a_security_hub_finding_on_a_grid_is_rated_by_the_method():
     assert counts["open"] == 2 and counts["resolved"] == 1 and counts["open_without_resource"] == 0
 
     # IRV, LEV and PAIN need no FedRAMP class; the clock does, and it is not what this test is about.
-    evaluated, _ = evaluate_rows({"now": NOW.isoformat()}, deadlines=False)
+    evaluated, _ = evaluate_rows({"profile_id": "aydlette-starter", "now": NOW.isoformat()}, deadlines=False)
     rows = {r["source_key"]: r for r in evaluated}
     assert set(rows) == {"arn:finding/declared", "arn:finding/undeclared"}  # the passing control is not open
     declared, undeclared = rows["arn:finding/declared"], rows["arn:finding/undeclared"]
@@ -192,7 +192,7 @@ def test_an_inspector_finding_projected_by_aws_core_is_rated_by_the_method():
     result = grift_import(doc)
     assert result.success, result.errors
 
-    evaluated, _ = evaluate_rows({"now": NOW.isoformat()}, deadlines=False)
+    evaluated, _ = evaluate_rows({"profile_id": "aydlette-starter", "now": NOW.isoformat()}, deadlines=False)
     (row,) = evaluated
     assert row["finding_source"] == "aws_inspector" and row["vuln_id"] == "CVE-2026-0001"
     assert row["resolved"] and row["component_id"] == str(fn.pk)  # carried by the function it concerns

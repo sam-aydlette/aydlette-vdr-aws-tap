@@ -71,10 +71,14 @@ class Account:
         from tap_grid.grift.upgrade import build_header
 
         from ..build import build_document
-        from ..collectors.aws_observer.collector import load_resources
+        from ..collectors.aws_observer.collector import load_earlier_access, load_resources
 
+        from tap_grid.models import Entity
+
+        # aws_core read these resources at the fixture's clock, not at the wall-clock time the nodes were written.
+        Entity.objects.filter(entity_type__startswith="aws_core__").update(last_observed_at=NOW - timedelta(hours=1))
         resources, edges = load_resources()
-        doc, counts = build_document(resources, edges, NOW - timedelta(hours=1))
+        doc, counts = build_document(resources, edges, NOW - timedelta(hours=1), earlier_access=load_earlier_access())
         doc["metadata"] = build_header(doc)
         result = grift_import(doc)
         assert result.success, result.errors
@@ -104,7 +108,9 @@ class Account:
     def rows(self) -> dict[str, dict[str, Any]]:
         from tap_plugin.aydlette_vdr.searches.pain import aydlette_pain
 
-        out = aydlette_pain(None, {"fedramp_class": "c", "now": NOW.isoformat()}, db_alias="default")  # type: ignore[arg-type]
+        out = aydlette_pain(
+            None, {"fedramp_class": "c", "profile_id": "aydlette-starter", "now": NOW.isoformat()}, db_alias="default"
+        )  # type: ignore[arg-type]
         by_id = {v: k for k, v in self.ids.items()}
         return {by_id[r["finding_id"]]: r for r in out["rows"] if r["finding_id"] in by_id}
 
@@ -129,8 +135,46 @@ def test_a_seeded_proposal_is_published_and_not_in_force(acct: Account):
     assert row["check"]["record"]["precondition"] == "credential" and not row["check"]["record"]["in_force"]
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-access-7")
+def test_without_identity_policies_a_decided_credential_record_stays_lev(acct: Account):
+    counts = acct.observe()
+    assert not counts.get("access_holders") and counts["access_withheld"] >= 2
+    acct.decide("KMS.1")
+    acct.finding("policy", "KMS.1")
+    row = acct.rows()["policy|KMS.1"]
+    assert row["lev"], row["lev_basis"]  # the holders are unresolved: the fail-safe (REQ-LEV-11)
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-7")
+def test_access_answers_an_earlier_run_gave_are_deleted_once_withheld(acct: Account, monkeypatch):
+    from tap_plugin.aydlette_vdr.models import Observation
+    from tap_plugin.aydlette_vdr_aws import observe
+
+    def live_access() -> int:
+        from tap_grid.gryphon import read_scope
+
+        rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, Observation, db_alias="default")
+        return rel.filter(source="aydlette_vdr_aws", kind="access").count()
+
+    monkeypatch.setattr(
+        observe, "IDENTITY_POLICIES_COLLECTED", True
+    )  # an earlier run, before the answers were withheld
+    acct.observe()
+    assert live_access() > 0
+    monkeypatch.setattr(observe, "IDENTITY_POLICIES_COLLECTED", False)
+    counts = acct.observe()
+    assert live_access() == 0 and counts["access_retired"] > 0
+    acct.decide("KMS.1")
+    acct.finding("policy", "KMS.1")
+    row = acct.rows()["policy|KMS.1"]
+    assert row["lev"], row["lev_basis"]  # no old answer clears it
+
+
 @pytest.mark.spec("req-aydlette-vdr-aws-access-6")
-def test_a_decided_record_is_checked_against_the_holders_the_observer_found(acct: Account):
+def test_a_decided_record_is_checked_against_the_holders_the_observer_found(acct: Account, monkeypatch):
+    from tap_plugin.aydlette_vdr_aws import observe
+
+    monkeypatch.setattr(observe, "IDENTITY_POLICIES_COLLECTED", True)  # as once aws_core collects them
     counts = acct.observe()
     assert counts["access_holders"] == 3  # the role is held by the function; the policy by the role and the function
     acct.decide("KMS.1")

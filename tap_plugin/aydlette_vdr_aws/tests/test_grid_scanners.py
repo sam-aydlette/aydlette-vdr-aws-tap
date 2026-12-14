@@ -56,7 +56,9 @@ def grid(tmp_path: Path) -> dict[str, Any]:
 def rows() -> dict[tuple[str, str], dict[str, Any]]:
     from tap_plugin.aydlette_vdr.searches.pain import aydlette_pain
 
-    out = aydlette_pain(None, {"fedramp_class": "c", "now": a.NOW.isoformat()}, db_alias="default")  # type: ignore[arg-type]
+    out = aydlette_pain(
+        None, {"fedramp_class": "c", "profile_id": "aydlette-starter", "now": a.NOW.isoformat()}, db_alias="default"
+    )  # type: ignore[arg-type]
     return {(r["finding_source"], r["source_key"]): r for r in out["rows"]}
 
 
@@ -90,7 +92,12 @@ def test_tags_and_settings_alone_lower_an_inspector_finding_behind_an_authentica
     # Nothing was declared or observed by hand: the function's tags, the API's JWT route and the user pool's admin-only
     # sign-up went through the observer, and reconciliation backed authenticated ingress from them.
     assert grid["observed"]["authenticated_ingress"] == 2 and grid["observed"]["declared_flows"] == 1
-    rec = {x["component"]: x for x in aydlette_reconcile(None, {"now": a.NOW.isoformat()}, db_alias="default")["rows"]}  # type: ignore[arg-type]
+    rec = {
+        x["component"]: x
+        for x in aydlette_reconcile(
+            None, {"profile_id": "aydlette-starter", "now": a.NOW.isoformat()}, db_alias="default"
+        )["rows"]
+    }  # type: ignore[arg-type]
     orders = rec[str(grid["by_arn"][a.fn_arn(a.ORDERS)].pk)]
     assert (orders["intent"], orders["cell"], orders["ingress_authenticated"]) == ("public-backed", "consistent", True)
     assert not (orders["g4"] or orders["g5"] or orders["g7"] or orders["queue"])

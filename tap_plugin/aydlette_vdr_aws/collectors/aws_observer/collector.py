@@ -1,8 +1,9 @@
 """The AWS observer collector: declarations from tags, inside-out observations and configured flows, from aws_core.
 
 A derived collector. Its input is aws_core's nodes on the grid, not AWS. It calls no AWS API and needs no credential, so
-it is only as fresh as the last aws_core sweep: each observation's `observed_at` is the time this collector ran, and
-the sweep time of the facts it read is in the batch description. Run it after every aws_core sweep.
+it is only as fresh as the last aws_core sweep: each inside-out observation's `observed_at` is the oldest time aws_core
+last read the resources it rests on (the grid's `last_observed_at`), so a stale sweep reads as stale (G7). Run it after
+every aws_core sweep.
 
 It writes one GRIFT batch:
 
@@ -21,6 +22,7 @@ Resources no rule covers are counted in the run summary and left unobserved, so 
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -30,17 +32,16 @@ from tap_cares.collectors import CollectorBase
 
 from tap_grid.grift.upgrade import build_header
 from tap_grid.gryphon import read_scope
-from tap_grid.models import BaseModel
+from tap_grid.models import BaseModel, Entity
 
 from ... import observe
-from ...build import build_document
+from ...build import SOURCE, build_document
 
 if TYPE_CHECKING:
     from tap_cares.run_context import CollectionContext
 
 EDGE_TYPES = (
     "INVOKES_LAMBDA__aws_core",
-    "REFERENCES_SECURITY_GROUP__aws_core",
     "DEPLOYS_API__aws_core",
     "AUTHENTICATES_VIA_USER_POOL__aws_core",
     "ASSUMES_ROLE__aws_core",
@@ -86,11 +87,27 @@ def load_resources(*, db_alias: str = "default") -> tuple[list[observe.Resource]
                 arn=_arn(row, cfg), fields=fields, configuration=cfg,
                 tags=getattr(row, "tags", None) if isinstance(getattr(row, "tags", None), dict) else None,
             ))  # fmt: skip
+    # When aws_core last read each node: the batch that last observed it, else the grid's last write.
+    read = {
+        str(pk): seen or written
+        for pk, seen, written in Entity.objects.using(db_alias)
+        .filter(pk__in=[r.entity_id for r in out])
+        .values_list("pk", "last_observed_at", "updated_at")
+    }
+    out = [replace(r, observed_at=read.get(r.entity_id)) for r in out]
     rel = read_scope.edge_relation(scope, db_alias=db_alias).filter(edge_type__in=EDGE_TYPES)
     edges = [
         observe.Edge(t, str(a), str(b)) for t, a, b in rel.values_list("edge_type", "from_entity_id", "to_entity_id")
     ]
     return out, edges
+
+
+def load_earlier_access(*, db_alias: str = "default") -> dict[str, str]:
+    """The access observations this observer wrote earlier and that are still live, by observation key."""
+    from tap_plugin.aydlette_vdr.models import Observation
+
+    rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, Observation, db_alias=db_alias)
+    return {k: str(e) for k, e in rel.filter(source=SOURCE, kind="access").values_list("observation_key", "entity_id")}
 
 
 class AwsObserverCollector(CollectorBase):
@@ -116,13 +133,15 @@ class AwsObserverCollector(CollectorBase):
             report.set_summary(summary)
             report.info(_SITE_NOTHING, "NOTHING_TO_DO", summary)
             return
-        doc, counts = build_document(resources, edges, datetime.now(UTC))
+        doc, counts = build_document(resources, edges, datetime.now(UTC), earlier_access=load_earlier_access())
         doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
         ctx.submit_grift(doc)
         summary = (
             f"{counts.get('declarations', 0)} declarations over {counts.get('declared_resources', 0)} tagged resources; "
             f"{counts.get('paths_found', 0)} internet paths, {counts.get('no_path', 0)} without; {counts.get('flows', 0)} flows; "
-            f"{counts.get('access_holders', 0)} access holders, {counts.get('access_no_holder', 0)} policies nobody holds; "
+            f"{counts.get('access_holders', 0)} access holders, {counts.get('access_no_holder', 0)} policies nobody holds, "
+            f"{counts.get('access_withheld', 0)} roles and policies withheld (identity policies not collected), "
+            f"{counts.get('access_retired', 0)} earlier access answers deleted; "
             f"{counts.get('declared_flows', 0)} declared flows ({counts.get('flows_unresolved_sender', 0)} ReceivesFrom senders "
             f"not found); {counts.get('declared_but_no_rule', 0)} declared resources no rule covers (unobserved, G7)."
         )
