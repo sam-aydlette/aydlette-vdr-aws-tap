@@ -108,7 +108,9 @@ class Account:
     def rows(self) -> dict[str, dict[str, Any]]:
         from tap_plugin.aydlette_vdr.searches.pain import aydlette_pain
 
-        out = aydlette_pain(None, {"fedramp_class": "c", "now": NOW.isoformat()}, db_alias="default")  # type: ignore[arg-type]
+        out = aydlette_pain(
+            None, {"fedramp_class": "c", "profile_id": "aydlette-starter", "now": NOW.isoformat()}, db_alias="default"
+        )  # type: ignore[arg-type]
         by_id = {v: k for k, v in self.ids.items()}
         return {by_id[r["finding_id"]]: r for r in out["rows"] if r["finding_id"] in by_id}
 
