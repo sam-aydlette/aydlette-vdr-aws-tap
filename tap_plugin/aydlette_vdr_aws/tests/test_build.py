@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -199,3 +199,98 @@ def test_an_access_answer_not_given_again_is_deleted():
     assert counts["access_retired"] == 1
     _, counts = build.build_document([role], [], NOW)
     assert counts["access_retired"] == 0
+
+
+def analyzer_row(key="a1", **over):
+    return {"entity_id": key, "finding_id": f"uuid-{key}", "finding_type": "ExternalAccess", "status": "ACTIVE",
+            "is_public": False, "resource_arn": "arn:role", "analyzed_at": "2026-11-18T06:00:00+00:00", **over}  # fmt: skip
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-inside-out-10")
+def test_access_analyzer_answers_only_for_a_resource_it_has_an_external_access_finding_for():
+    from tap_plugin.aydlette_vdr_aws import observe
+
+    rows = [
+        analyzer_row(), analyzer_row("a2", analyzed_at="2026-11-17T06:00:00+00:00"),  # two on the role, neither public
+        analyzer_row("b1", is_public=True), analyzer_row("b2", status="ARCHIVED"),  # the bucket: one public
+        analyzer_row("c1", status="RESOLVED", is_public=True),  # the access is gone: no answer
+        analyzer_row("d1", finding_type="UnusedIAMRole"),  # says nothing about who is admitted
+        analyzer_row("e1", is_public=None),  # the verdict was not read
+    ]  # fmt: skip
+    concerns = {"a1": ["role"], "a2": ["role"], "b1": ["bucket"], "b2": ["bucket"], "c1": ["queue"], "d1": ["other"],
+                "e1": ["topic"]}  # fmt: skip
+    found = {f.target: f for f in observe.analyzer_paths(rows, concerns)}
+    assert sorted(found) == ["bucket", "role"]
+    assert found["role"].path_found is False and found["bucket"].path_found is True
+    assert found["role"].method == "access-analyzer-external-access" and "uuid-a1, uuid-a2" in found["role"].evidence
+    assert "uuid-b1" in found["bucket"].evidence and "uuid-b2" not in found["bucket"].evidence
+    assert found["role"].extra["observed_at"] == "2026-11-17T06:00:00+00:00"  # the oldest analysis it rests on
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-inside-out-10")
+def test_an_access_analyzer_answer_stands_beside_the_rules_own_under_its_own_key_and_time():
+    from tap_plugin.aydlette_vdr_aws import observe
+
+    role = R("iam_role", "role", arn="arn:role", tg=TAGS, cfg={"AssumeRolePolicyDocument": {"Statement": []}})
+    answers = observe.analyzer_paths([analyzer_row(is_public=True)], {"a1": ["role"]})
+    doc, counts = build.build_document([role], [], NOW, analyzer=answers)
+    obs = {n["node"]["observation_key"]: n["node"] for n in nodes_of(doc, build.OBSERVATION)}
+    assert obs["arn:role|internet-path"]["path_found"] is False  # the rule reads no public trust statement
+    second = obs["arn:role|internet-path|access-analyzer"]
+    assert second["path_found"] is True and second["observer"] == "inside-out"
+    assert second["observed_at"] == "2026-11-18T06:00:00+00:00"  # when AWS analysed it, not when the adapter ran
+    targets = [e["to_entity_id"] for e in edges_of(doc, "OBSERVES_COMPONENT__aydlette_vdr")]
+    assert targets.count("role") == 2 and counts["analyzer_paths"] == 1
+    # With no finding the analyzer says nothing, and the rules' answer is the only one.
+    doc, counts = build.build_document([role], [], NOW, analyzer=observe.analyzer_paths([], {}))
+    assert [n["node"]["observation_key"] for n in nodes_of(doc, build.OBSERVATION)] == ["arn:role|internet-path"]
+
+
+def analyzer(**over):
+    return {"analyzer_arn": "arn:aws:access-analyzer:us-east-1:111122223333:analyzer/a", "analyzer_name": "a",
+            "analyzer_type": "ACCOUNT", "status": "ACTIVE", "active_finding_counts_complete": True,
+            "active_findings_truncated": False, "observed_at": NOW - timedelta(hours=3), **over}  # fmt: skip
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-inside-out-17")
+def test_an_analyzer_with_no_finding_is_no_path_only_when_its_silence_can_be_trusted():
+    from dataclasses import replace
+
+    from tap_plugin.aydlette_vdr_aws import observe
+
+    key_arn = "arn:aws:kms:us-east-1:111122223333:key/k"
+    key = replace(R("kms_key", "key", arn=key_arn), observed_at=NOW - timedelta(hours=1))
+    table = replace(R("dynamodb_table", "table", arn="arn:aws:dynamodb:us-east-1:111122223333:table/t"),
+                    observed_at=NOW - timedelta(hours=5))  # fmt: skip
+    queue = replace(R("sqs_queue", "queue", arn="arn:aws:sqs:us-east-1:111122223333:q"), observed_at=NOW)
+    found = {f.target: f for f in observe.analyzer_clear([key, table, queue], [analyzer()], set(), [], {})}
+    assert sorted(found) == ["key", "table"]  # a type the rules already answer is left to them
+    assert not found["key"].path_found and found["key"].method == "access-analyzer-no-finding"
+    # As old as the older read: the analyzer's for the key, the table's own for the table.
+    assert found["key"].extra["observed_at"] == (NOW - timedelta(hours=3)).isoformat()
+    assert found["table"].extra["observed_at"] == (NOW - timedelta(hours=5)).isoformat()
+
+    def clear(analyzers, ruled=(), findings=(), concerns=None, resource=key):
+        return observe.analyzer_clear([resource], list(analyzers), set(ruled), list(findings), concerns or {})
+
+    # Each of these makes the silence mean nothing, and the key stays unobserved (G7).
+    assert clear([]) == []  # no analyzer
+    assert clear([analyzer(status="CREATING")]) == []
+    assert clear([analyzer(analyzer_type="ACCOUNT_UNUSED_ACCESS")]) == []  # analyses unused access, not external
+    assert clear([analyzer(active_finding_counts_complete=None)]) == []  # the findings were not all read
+    assert clear([analyzer(active_findings_truncated=True)]) == []
+    assert clear([analyzer(observed_at=None)]) == []
+    assert clear([analyzer(analyzer_arn="arn:aws:access-analyzer:eu-west-1:111122223333:analyzer/a")]) == []  # region
+    assert clear([analyzer(analyzer_arn="arn:aws:access-analyzer:us-east-1:999999999999:analyzer/a")]) == []  # account
+    assert clear([analyzer()], ruled=[analyzer()["analyzer_arn"]]) == []  # an archive rule could hide a finding
+    assert clear([analyzer()], resource=replace(key, observed_at=None)) == []
+    # A finding that exists is analyzer_paths' to answer, whatever it says: silence is not claimed beside it.
+    for row in (analyzer_row(is_public=None), analyzer_row(status="ARCHIVED"), analyzer_row(is_public=True)):
+        assert clear([analyzer()], findings=[row], concerns={"a1": ["key"]}) == []
+    assert clear([analyzer()], findings=[analyzer_row(resource_arn=key_arn)]) == []  # matched by ARN with no edge
+    assert len(clear([analyzer()], findings=[analyzer_row(status="RESOLVED")], concerns={"a1": ["key"]})) == 1
+
+    doc, counts = build.build_document([key], [], NOW, analyzer=clear([analyzer()]))
+    (obs,) = nodes_of(doc, build.OBSERVATION)
+    assert obs["node"]["observation_key"] == f"{key_arn}|internet-path|access-analyzer"
+    assert obs["node"]["path_found"] is False and counts["analyzer_clear"] == 1

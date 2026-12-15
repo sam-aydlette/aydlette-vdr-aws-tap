@@ -13,13 +13,19 @@ day) fails G7.
 * `aydlette_vdr_aws:outside_in`, outside-in (REQ-IRV-3). It sends one unauthenticated HTTPS `GET` to each endpoint
   aws_core knows of, from wherever TAP runs. See [Outside-in](#3-observe-outside-in).
 
-* `aydlette_vdr_aws:aws_findings` turns the Security Hub control findings aws_core holds into the findings the method
-  reads. It also reads only the grid. See [Findings](#4-findings).
+* `aydlette_vdr_aws:aws_findings` turns the Security Hub control findings, GuardDuty findings and IAM Access Analyzer
+  findings aws_core holds into the findings the method reads, and marks observed exploitation from GuardDuty's detected
+  threats. It also reads only the grid. See [Findings](#4-findings).
+
+* `aydlette_vdr_aws:site_decisions` reads a provider's decision register (one JSON document at an HTTPS URL, its one
+  setting) and writes each in-force decision as a disposition on the open findings it covers. A decision the register
+  drops is deleted on the next run. `accepted` and `risk-accepted` become the method's accepted kind, `false-positive`
+  its false positive. Run it after `aws_findings`. See `decisions.py` for what a decision covers.
 
 A collector added by an upgrade appears in a running session only after `manage.py reconcile_collectors`.
 
 The method evaluates `compliance_core` findings. Without a source of those it returns no rows: on AWS that is this
-collector for Security Hub controls, and aws_core's own Inspector projection for CVEs.
+collector for Security Hub controls, GuardDuty and Access Analyzer, and aws_core's own Inspector projection for CVEs.
 
 ## 1. Declare: the tag schema
 
@@ -83,6 +89,11 @@ covers gets no answer, so it shows as G7 rather than as a guess.
 | S3 bucket | block public access off and a public policy | s3-public-policy |
 | IAM user | it has a console password (the sign-in page is on the internet); no answer when the login profile was not read | iam-console-password |
 | DynamoDB, KMS, Secrets Manager, SQS, SNS, IAM, EventBridge, and other API-only types | never, unless the resource policy is public | aws-api-only |
+
+KMS keys and DynamoDB tables carry a resource policy aws_core does not collect, so the rules give them no answer.
+IAM Access Analyzer does analyse those policies. Where an external-access analyzer in the resource's account and region
+is active, has no archive rule, had all its active findings read and reports nothing for the resource, the observer
+writes "no path" (method `access-analyzer-no-finding`). If any of that does not hold, the resource stays unobserved.
 
 Configured flows: each CloudFront origin to its S3 bucket or API Gateway API, and each `INVOKES_LAMBDA` edge.
 
@@ -158,6 +169,26 @@ why, and none is in force until someone fills in `decided_by`, `decided_on` and 
 suppressed in Security Hub stays open: the method closes a finding only through its own dispositions, which name who
 decided and when it is reviewed. Findings that other products forward into Security Hub are skipped.
 
+GuardDuty and IAM Access Analyzer findings are read from their own nodes, so each is written once.
+
+| Source | Check id | Open | Severity | Detected |
+|---|---|---|---|---|
+| GuardDuty finding | `aws-guardduty:<finding type>` | always: GuardDuty has no resolved state | its label | first seen |
+| Access Analyzer finding | `aws-access-analyzer:<finding type>` | until its status is RESOLVED | none, so the worst case | created |
+
+Archiving either one in AWS does not close it, for the same reason as a suppressed control. Neither has a seeded check
+record, so both are likely exploitable until someone decides one.
+
+GuardDuty is also the exploitation signal. A finding whose type does not start with `Policy:` is a detected threat. Every
+finding carried by the resource it concerns, or by another resource of the same declared component, gets finding facts
+saying exploitation was observed, and the method rates it likely exploitable. That includes Inspector's findings. A
+`Policy:` type reports a setting or a use of credentials, so it is a finding and no signal. The mark is deleted on the
+first run after GuardDuty stops reporting the threat. Archiving does not remove it.
+
+Access Analyzer is also a second inside-out observer (see [Observe](#2-observe-inside-out-rules)): a resource with an
+external-access finding gets a second observation, a path when any finding is public and no path when none is. A
+resource with no finding gets none, because the absence of a finding does not show the analyzer covers it.
+
 ## 5. Coverage
 
 The Search `aydlette-aws-coverage` adds what only the AWS side knows to aydlette_vdr's `aydlette-coverage`:
@@ -176,7 +207,8 @@ The Search `aydlette-aws-coverage` adds what only the AWS side knows to aydlette
 * `build.py`: the GRIFT documents, pure.
 * `outside_in.py`: targets, the probe and its verdicts, pure (the probe is injectable for tests).
 * `coverage.py`: tags by resource type and the AWS sources, pure; `searches/aws_coverage.py` runs it on the grid.
-* `findings.py`: Security Hub control findings as the method's findings, pure.
+* `findings.py`: Security Hub, GuardDuty and Access Analyzer findings as the method's findings, and GuardDuty's threats
+  as observed exploitation, pure.
 * `collectors/aws_observer/`, `collectors/outside_in/`, `collectors/aws_findings/`: read aws_core nodes, write one GRIFT
   batch each through `submit_grift`.
 

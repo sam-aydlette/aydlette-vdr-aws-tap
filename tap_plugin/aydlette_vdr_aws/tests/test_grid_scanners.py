@@ -70,7 +70,11 @@ def hours(row: dict[str, Any]) -> float:
 def test_both_aws_sources_reach_the_method_and_a_forwarded_finding_is_counted_once(grid):
     assert grid["projected"] == 4  # aws_core projects closed findings too, as resolved
     assert grid["converted"] == {"open": 3, "resolved": 1, "open_without_resource": 1, "suppressed_kept_open": 1,
-                                 "skipped_other_product": 1, "checks": 4}  # fmt: skip
+                                 "skipped_other_product": 1, "checks": 4,
+                                 # Only Security Hub is simulated here: no GuardDuty or Access Analyzer finding.
+                                 "securityhub_open": 3, "guardduty_open": 0, "analyzer_open": 0,
+                                 "archived_kept_open": 0, "exploitation_marks": 0, "threatened_resources": 0,
+                                 "marks_retired": 0}  # fmt: skip
     assert (grid["enrichment"].patched, grid["enrichment"].failed) == (3, 0), grid["enrichment"].problems
     r = rows()
     assert set(r) == OPEN
@@ -127,9 +131,13 @@ def test_findings_with_no_declared_resource_take_the_worst_case_from_either_sour
     r = rows()
     untagged, root = r[I_FRAMEWORK_UNTAGGED], r[C_ROOT_MFA]
     for row in (untagged, root):
-        assert (row["resolved"], row["irv_basis"]) == (False, "unresolved (fail-safe)")
+        assert not row["resolved"] and "unresolved" in {q["kind"] for q in row["queue"]}
         assert row["criticality"] == "critical" and row["agency_scope"] == "many"
-        assert row["column"] == "lev_irv"
+    # The account has no observation: reachable, the worst case. The observer looked at the untagged function and
+    # found no path, so that much is read from it, and the basis says nothing is declared.
+    assert (root["irv_basis"], root["column"]) == ("unresolved (fail-safe)", "lev_irv")
+    assert (untagged["irv"], untagged["irv_basis"]) == (False, "nothing declared: no path observed")
+    assert untagged["column"] == "lev_nirv"
     assert untagged["lev_basis"] == "prediction 0.21 >= theta 0.1"  # a CVE: the feed still decides exploitability
     assert root["lev_basis"] == "no check record in force (fail-safe)"  # a control: nothing to read, and no record
     assert (root["pain"], hours(root), root["gates"]["G2"]) == ("N5", 48, True)
