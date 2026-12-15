@@ -12,6 +12,17 @@ from tap_plugin.aydlette_vdr_aws import decisions as dx
 NOW = datetime(2026, 12, 15, 12, tzinfo=UTC)
 GD = "arn:guardduty/g1"
 AA = "aws-access-analyzer:uuid-1"
+# One provider's settings: a register that names Security Hub controls bare, Access Analyzer findings and GuardDuty
+# finding types as slugs under vuln_ids, and the reason as "justification". None of it is in the reader's code.
+MATCH = [
+    {"field": "applies_to.check_ids", "finding": "vuln_id", "equals": "aws-securityhub:{value}"},
+    {"field": "applies_to.vuln_ids", "pattern": r"access-analyzer-(?P<id>.+)", "finding": "source_key",
+     "equals": "aws-access-analyzer:{id}"},
+    {"field": "applies_to.vuln_ids", "pattern": r"guardduty-(?P<type>.+)-(?P<date>\d{4}-\d{2}-\d{2})",
+     "finding": "vuln_id", "equals": "aws-guardduty:{type}", "normalize": True, "not_after": "date"},
+]  # fmt: skip
+SITE: dict[str, Any] = {"match": MATCH, "field_names": {"reason": "justification"}}
+RULES = dx.rules(MATCH)
 
 
 def dec(
@@ -29,7 +40,7 @@ def finding(key="arn:finding/f1", vid="aws-securityhub:Account.2", first="2026-1
 
 
 def built(records, findings, **kw):
-    doc, counts = dx.build_dispositions({"decisions": records}, findings, **kw)
+    doc, counts = dx.build_dispositions({"decisions": records}, findings, **{**SITE, **kw})
     batch = doc["batches"][0]
     nodes = {n["node"]["disposition_key"]: n["node"] for n in batch["nodes"]}
     links = sorted((e["edge"]["from_key"]["key"]["disposition_key"], e["edge"]["to_key"]["key"]["source_key"])
@@ -58,15 +69,25 @@ def test_an_in_force_decision_becomes_a_disposition_with_its_decider_and_dates()
 def test_a_decision_covers_a_finding_by_control_finding_id_or_type_and_date():
     sh, aa = finding(), finding(AA, "aws-access-analyzer:ExternalAccess")
     gd = finding(GD, "aws-guardduty:Policy:IAMUser/RootCredentialUsage", "2026-11-23T14:59:35.000Z")
-    assert dx.covers(dec(checks=["Account.2"]), sh) and not dx.covers(dec(checks=["Account.20"]), sh)
-    assert not dx.covers(dec(checks=["Account.2"]), aa)  # a control id says nothing about another service's finding
-    assert dx.covers(dec(vulns=["access-analyzer-uuid-1"]), aa) and not dx.covers(
-        dec(vulns=["access-analyzer-uuid-2"]), aa
+    assert dx.covers(dx.records({"decisions": [dec(checks=["Account.2"])]})[0], sh, RULES) and not dx.covers(
+        dx.records({"decisions": [dec(checks=["Account.20"])]})[0], sh, RULES
     )
+    assert not dx.covers(
+        dx.records({"decisions": [dec(checks=["Account.2"])]})[0], aa, RULES
+    )  # a control id says nothing about another service's finding
+    assert dx.covers(
+        dx.records({"decisions": [dec(vulns=["access-analyzer-uuid-1"])]})[0], aa, RULES
+    ) and not dx.covers(dec(vulns=["access-analyzer-uuid-2"]), aa)
     name = "guardduty-Policy-IAMUser-RootCredentialUsage-"
-    assert dx.covers(dec(vulns=[name + "2026-11-23"]), gd) and dx.covers(dec(vulns=[name + "2026-12-10"]), gd)
-    assert not dx.covers(dec(vulns=[name + "2026-11-22"]), gd)  # decided before the finding was first seen
-    assert not dx.covers(dec(vulns=["guardduty-Recon-EC2-Portscan-2026-12-10"]), gd)
+    assert dx.covers(dx.records({"decisions": [dec(vulns=[name + "2026-11-23"])]})[0], gd, RULES) and dx.covers(
+        dx.records({"decisions": [dec(vulns=[name + "2026-12-10"])]})[0], gd, RULES
+    )
+    assert not dx.covers(
+        dx.records({"decisions": [dec(vulns=[name + "2026-11-22"])]})[0], gd, RULES
+    )  # decided before the finding was first seen
+    assert not dx.covers(
+        dx.records({"decisions": [dec(vulns=["guardduty-Recon-EC2-Portscan-2026-12-10"])]})[0], gd, RULES
+    )
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-decisions-3")
@@ -98,11 +119,62 @@ def test_a_withdrawn_decision_and_a_narrowed_link_are_deleted():
 @pytest.mark.parametrize(
     "register",
     [[], {"decisions": {}}, {"decisions": [{"title": "no id"}]}, {"decisions": [dec(), dec()]},
-     {"decisions": [dec(decided_on="yesterday")]}, {"decisions": [{**dec(), "applies_to": {"check_ids": "Account.2"}}]}],
+     {"decisions": [dec(decided_on="yesterday")]}, {"decisions": [{**dec(), "applies_to": {"check_ids": [7]}}]}],
 )  # fmt: skip
 def test_a_register_that_cannot_be_read_is_refused(register):
     with pytest.raises(dx.RegisterError):
-        dx.build_dispositions(register, [finding()])
+        dx.build_dispositions(register, [finding()], **SITE)
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-decisions-7")
+def test_with_no_settings_a_register_in_the_readers_own_terms_is_read_as_written():
+    register = {"decisions": [
+        {"id": "D1", "disposition": "accepted", "status": "in-force", "reason": "Why.", "decided_by": "Owner",
+         "decided_on": "2026-12-01", "review_by": "2027-12-01", "applies_to": {"check_ids": ["scanner:X.1"]}},
+        {"id": "D2", "disposition": "false-positive", "status": "in-force", "reason": "Wrong.",
+         "applies_to": {"findings": "arn:finding/f2"}},  # one value, not a list
+    ]}  # fmt: skip
+    findings = [finding(vid="scanner:X.1"), finding("arn:finding/f2", "scanner:Y.2")]
+    doc, counts = dx.build_dispositions(register, findings)
+    nodes = {n["node"]["disposition_key"]: n["node"] for n in doc["batches"][0]["nodes"]}
+    assert {k: (n["kind"], n["reason"]) for k, n in nodes.items()} == {
+        "D1": ("risk_accepted", "Why."), "D2": ("false_positive", "Wrong.")}  # fmt: skip
+    assert counts["findings_covered"] == 2
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-decisions-7")
+def test_another_providers_words_for_kind_status_and_fields_are_settings():
+    register = {"decisions": [
+        {"ref": "R-9", "outcome": "tolerate", "state": "approved", "why": "Needed to run.", "approver": "Owner",
+         "decided_on": "2026-12-01", "review_by": "2027-12-01", "scope": {"rules": ["X.1"]}},
+        {"ref": "R-10", "outcome": "tolerate", "state": "draft", "scope": {"rules": ["X.1"]}},
+        {"ref": "R-11", "outcome": "transfer", "state": "approved", "scope": {"rules": ["X.1"]}},
+    ]}  # fmt: skip
+    settings: dict[str, Any] = {
+        "field_names": {"id": "ref", "disposition": "outcome", "status": "state", "reason": "why", "decided_by": "approver"},
+        "kinds": {"tolerate": "operational_requirement"}, "in_force": ["approved"],
+        "match": [{"field": "scope.rules", "finding": "vuln_id", "equals": "scanner:{value}"}],
+    }  # fmt: skip
+    doc, counts = dx.build_dispositions(register, [finding(vid="scanner:X.1")], **settings)
+    (node,) = doc["batches"][0]["nodes"]
+    assert (node["node"]["disposition_key"], node["node"]["kind"], node["node"]["decided_by"], node["node"]["reason"]) == (
+        "R-9", "operational_requirement", "Owner", "Needed to run.")  # fmt: skip
+    assert (counts["in_force"], counts["skipped_kind"]) == (2, 1)  # the draft is not in force; "transfer" has no kind
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-decisions-7")
+@pytest.mark.parametrize(
+    "settings",
+    [{"match": [{"field": "applies_to.check_ids", "finding": "name"}]},  # not an attribute the reader compares
+     {"match": [{"finding": "vuln_id"}]},
+     {"match": [{"field": "x", "finding": "vuln_id", "pattern": "("}]},
+     {"match": [{"field": "x", "finding": "vuln_id", "equals": "{id}"}]},  # a group the pattern does not capture
+     {"match": [{"field": "x", "finding": "vuln_id", "not_after": "date"}]},
+     {"kinds": {"accepted": "forgiven"}}],
+)  # fmt: skip
+def test_settings_that_cannot_work_are_refused(settings):
+    with pytest.raises(dx.RegisterError):
+        dx.build_dispositions({"decisions": []}, [finding()], **settings)
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-decisions-5")
@@ -153,7 +225,7 @@ def test_a_decision_on_a_grid_accepts_the_finding_until_the_register_drops_it():
     assert grift_import(doc).success
 
     def run(register: dict[str, Any]) -> tuple[dict[str, Any], dict[str, int]]:
-        doc, counts = dx.build_dispositions(register, **load_grid())
+        doc, counts = dx.build_dispositions(register, **load_grid(), **SITE)
         if doc["batches"][0]["nodes"] or doc["batches"][0].get("deletes"):
             doc["metadata"] = build_header(doc)
             result = grift_import(doc)

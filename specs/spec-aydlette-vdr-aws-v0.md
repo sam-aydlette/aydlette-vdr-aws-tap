@@ -309,7 +309,7 @@ RID: `req-aydlette-vdr-aws-decisions`
 
 Status: `Implemented`
 
-A provider records its decisions about findings somewhere of its own. For samaydlette.com that is one JSON register (`data/decisions.json` in its public repository). The collector `aydlette_vdr_aws:site_decisions` reads the register from an HTTPS URL, its one setting, and writes each in-force decision as an `aydlette_vdr__disposition` keyed by the decision's id, pointing at every open finding of this adapter it covers. `accepted` and `risk-accepted` become `risk_accepted` (FedRAMP's accepted vulnerability: a real weakness, accepted) and `false-positive` becomes `false_positive`. The decider, the dates and the reason are copied as recorded and nothing is filled in, so the method's own rule (REQ-DSP-1) decides whether a disposition is in force. The reader lives in this adapter because its matching rules are about this adapter's findings; it moves if another cloud needs it.
+A provider records its decisions about findings somewhere of its own. The collector `aydlette_vdr_aws:site_decisions` reads such a register, one JSON document at an HTTPS URL, and writes each in-force decision as an `aydlette_vdr__disposition` keyed by the decision's id, pointing at every open finding of this adapter it covers. How a register maps to the method is the run configuration's settings and none of it is code: the register's field names, its words for a disposition (by default `accepted` and `risk-accepted` are `risk_accepted`, FedRAMP's accepted vulnerability, and `false-positive` is `false_positive`), the status values that mean in force, and the rules that say which finding a value in a record names. The decider, the dates and the reason are copied as recorded and nothing is filled in, so the method's own rule (REQ-DSP-1) decides whether a disposition is in force. The reader lives in this adapter because it writes dispositions on this adapter's findings; it moves if another cloud needs it.
 
 #### From the paper
 
@@ -318,18 +318,19 @@ A provider records its decisions about findings somewhere of its own. For samayd
 
 #### Implementation
 
-`decisions.py` (`build_dispositions`, `covers`, `records`); `collectors/site_decisions/` (`fetch_register`, `load_grid`).
+`decisions.py` (`build_dispositions`, `covers`, `records`, `rules`); `collectors/site_decisions/` (`load_grid`); the fetch is the core's (`aydlette_vdr.registers.fetch_register`).
 
 #### Acceptance Criteria
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
 | req-aydlette-vdr-aws-decisions-1 | An in-force decision becomes a disposition | Implemented | REQ-DSP-1: one disposition per decision, keyed by its id, with its kind, reason, decider, decision date and review date, linked to each finding it covers. | `test_an_in_force_decision_becomes_a_disposition_with_its_decider_and_dates` |
-| req-aydlette-vdr-aws-decisions-2 | What a decision covers | Implemented | A Security Hub finding by its control id; an Access Analyzer finding by its finding id; a GuardDuty finding by its type and a date on or after it was first seen. | `test_a_decision_covers_a_finding_by_control_finding_id_or_type_and_date` |
+| req-aydlette-vdr-aws-decisions-2 | What a decision covers | Implemented | A `match` rule reads one field of the record and says which finding each value names: by the finding's `vuln_id` or `source_key`, through a pattern whose groups fill the expected value, optionally compared as slugs and bounded by a date the finding must not be later than. Shown with one provider's three rules: a control id, a finding id, and a finding type with a date. | `test_a_decision_covers_a_finding_by_control_finding_id_or_type_and_date` |
 | req-aydlette-vdr-aws-decisions-3 | Nothing is written that was not decided | Implemented | A closed decision, one of a kind the method has no disposition for, and one that covers no open finding are counted and not written; a missing decider or review date stays missing. | `test_closed_remediated_and_uncovering_decisions_are_not_written_and_nothing_is_filled_in` |
 | req-aydlette-vdr-aws-decisions-4 | A withdrawn decision stops applying | Implemented | A disposition the register no longer holds in force, and a link to a finding a decision no longer covers, are deleted on the next run. | `test_a_withdrawn_decision_and_a_narrowed_link_are_deleted` |
 | req-aydlette-vdr-aws-decisions-5 | An unreadable register changes nothing | Implemented | A register that is not the expected shape, has a duplicate id or a bad date, or is not served over HTTPS is refused and the run fails. | `test_a_register_that_cannot_be_read_is_refused`, `test_the_register_is_fetched_over_https_only` |
 | req-aydlette-vdr-aws-decisions-6 | The method reads the disposition on a grid | Implemented | On a grid, a decision puts a disposition in force on an open control finding; relabelling it changes the kind of the same record; dropping it from the register deletes it. | `test_a_decision_on_a_grid_accepts_the_finding_until_the_register_drops_it` (grid) |
+| req-aydlette-vdr-aws-decisions-7 | A provider's register is fitted by settings | Implemented | With no settings a register in the reader's own terms is read as written (`applies_to.check_ids` is the finding's `vuln_id`, `applies_to.findings` its `source_key`). `field_names`, `kinds`, `in_force` and `match` fit another provider's register. Settings that cannot work (an unknown finding attribute, a pattern that does not compile, a group the pattern does not capture, a kind the method does not have) are refused. | `test_with_no_settings_a_register_in_the_readers_own_terms_is_read_as_written`, `test_another_providers_words_for_kind_status_and_fields_are_settings`, `test_settings_that_cannot_work_are_refused` |
 
 ## Future
 

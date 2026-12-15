@@ -17,10 +17,14 @@ day) fails G7.
   findings aws_core holds into the findings the method reads, and marks observed exploitation from GuardDuty's detected
   threats. It also reads only the grid. See [Findings](#4-findings).
 
-* `aydlette_vdr_aws:site_decisions` reads a provider's decision register (one JSON document at an HTTPS URL, its one
-  setting) and writes each in-force decision as a disposition on the open findings it covers. A decision the register
-  drops is deleted on the next run. `accepted` and `risk-accepted` become the method's accepted kind, `false-positive`
-  its false positive. Run it after `aws_findings`. See `decisions.py` for what a decision covers.
+* `aydlette_vdr_aws:site_decisions` reads a provider's decision register (one JSON document at an HTTPS URL) and writes
+  each in-force decision as a disposition on the open findings it covers. A decision the register drops is deleted on
+  the next run. Run it after `aws_findings`. Its run configuration fits it to the provider's register, so no provider's
+  conventions are in code: `field_names` (the register's own field names), `kinds` (its words for a disposition),
+  `in_force` (the status values that apply) and `match` (which finding a value in a record names). `decisions.py`
+  documents the format and each setting. For example, a register that lists bare Security Hub control ids under
+  `applies_to.check_ids` needs one rule:
+  `{"field": "applies_to.check_ids", "finding": "vuln_id", "equals": "aws-securityhub:{value}"}`.
 
 A collector added by an upgrade appears in a running session only after `manage.py reconcile_collectors`.
 

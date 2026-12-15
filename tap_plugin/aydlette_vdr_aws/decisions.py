@@ -1,103 +1,163 @@
 """A decision register as the method's dispositions. Pure: the register and the grid's findings in, a GRIFT batch out.
 
-The register is the JSON file samaydlette.com keeps its finding decisions in (`data/decisions.json`): one record per
-decision with an id, a disposition, a status, a justification, who decided, when, a review date and what it applies
-to. Each in-force record with a disposition the method knows becomes one `aydlette_vdr__disposition`, keyed by the
-record's id, pointing at every open finding it covers.
+The register is one JSON document a provider keeps its finding decisions in: `{"decisions": [...]}`, one record per
+decision. Each in-force record with a disposition the method knows becomes one `aydlette_vdr__disposition`, keyed by
+the record's id, pointing at every open finding it covers.
 
-| Register disposition | Method kind |
+| Field | Meaning |
 |---|---|
-| `accepted`, `risk-accepted` | `risk_accepted`: a real weakness, accepted (FedRAMP's accepted vulnerability) |
-| `false-positive` | `false_positive`: the scanner is wrong |
+| `id` | the decision's identity |
+| `disposition` | what was decided, in the provider's words (see `kinds`) |
+| `status` | whether the decision is in force (see `in_force`) |
+| `title`, `reason` | what it is and why |
+| `decided_by`, `decided_on`, `review_by` | who decided, when, and when it lapses |
 
-Any other disposition (`remediated`, say) and any record that is not in force is skipped: a fixed finding closes at its
-source, not by a decision. Nothing is filled in. A record with no `decided_by` is written without one, and the method
-publishes it as not in force.
+How a provider's register maps to the method is settings, not code:
 
-What a record covers, by this adapter's own findings:
+* `field_names` maps a field above to the register's own name for it (`{"reason": "justification"}`).
+* `kinds` maps the register's disposition words to the method's kinds. The default reads `accepted` and
+  `risk-accepted` as `risk_accepted` (FedRAMP's accepted vulnerability: a real weakness, accepted) and
+  `false-positive` as `false_positive` (the scanner is wrong). A word with no mapping is counted and not written.
+* `in_force` lists the `status` values that mean a decision applies. The default is `in-force`.
+* `match` says what a decision covers. Each rule reads one field of the record, a list of values or one value, and
+  says which finding a value names:
 
-| Finding | Covered when |
-|---|---|
-| Security Hub control | its control id is in `applies_to.check_ids` |
-| Access Analyzer | `access-analyzer-<finding id>` is in `applies_to.vuln_ids` |
-| GuardDuty | `guardduty-<type, punctuation as hyphens>-<date>` is in `applies_to.vuln_ids` and the finding was first seen on or before that date |
+  | Key | Meaning |
+  |---|---|
+  | `field` | the record's field, dotted for a nested one (`applies_to.check_ids`) |
+  | `pattern` | a regular expression the whole value must match; its named groups feed `equals`. Default: the whole value, as `value` |
+  | `finding` | which attribute of the finding to compare: `vuln_id` or `source_key` |
+  | `equals` | the attribute's expected value, with `{group}` filled from the pattern |
+  | `normalize` | compare with every run of punctuation read as one hyphen, for a register that writes ids as slugs |
+  | `not_after` | a group holding a date: the finding must have been first detected on or before it |
 
-A record that covers no open finding is counted, not written. A disposition or a link an earlier run wrote and this one
-does not is deleted, so a decision that is withdrawn, relabelled or narrowed stops applying on the next run.
+  The default rules compare `applies_to.check_ids` with the finding's `vuln_id` and `applies_to.findings` with its
+  `source_key`, both exactly.
+
+Nothing is filled in. A record with no `decided_by` is written without one, and the method publishes it as not in
+force. A record that covers no open finding is counted, not written. A disposition or a link an earlier run wrote and
+this one does not is deleted, so a decision that is withdrawn, relabelled or narrowed stops applying on the next run.
 """
 
 from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
+
+from tap_plugin.aydlette_vdr.method.evaluate import KINDS as METHOD_KINDS
+from tap_plugin.aydlette_vdr.registers import RegisterError, field
 
 from .findings import DIMS, FINDING, SOURCE
 
 DISPOSITION = "aydlette_vdr__disposition"
 DISPOSES = "DISPOSES_FINDING__aydlette_vdr"
 BATCH_SOURCE = "plugins.aydlette_vdr_aws.collectors.site_decisions"
-KINDS: dict[str, str] = {
+FIELDS = ("id", "title", "disposition", "status", "reason", "decided_by", "decided_on", "review_by")
+DEFAULT_KINDS: dict[str, str] = {
     "accepted": "risk_accepted",
     "risk-accepted": "risk_accepted",
     "false-positive": "false_positive",
 }
-IN_FORCE = "in-force"
+DEFAULT_IN_FORCE: tuple[str, ...] = ("in-force",)
+DEFAULT_MATCH: tuple[dict[str, Any], ...] = (
+    {"field": "applies_to.check_ids", "finding": "vuln_id", "equals": "{value}"},
+    {"field": "applies_to.findings", "finding": "source_key", "equals": "{value}"},
+)
+FINDING_ATTRIBUTES = ("vuln_id", "source_key")
+MAX_VALUE = 512
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_GROUP = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+__all__ = ["RegisterError", "build_dispositions", "covers", "records", "rules"]
 
 
-class RegisterError(ValueError):
-    """A register the reader refuses: the run fails and nothing on the grid changes."""
+class Rule:
+    """One compiled `match` rule."""
+
+    def __init__(self, raw: Mapping[str, Any]) -> None:
+        self.field = str(raw.get("field") or "")
+        self.attribute = str(raw.get("finding") or "")
+        self.equals = str(raw.get("equals") or "{value}")
+        self.normalize = bool(raw.get("normalize"))
+        self.not_after = raw.get("not_after")
+        if not self.field or self.attribute not in FINDING_ATTRIBUTES:
+            raise RegisterError(f"a match rule needs a field and a finding of {' or '.join(FINDING_ATTRIBUTES)}")
+        try:
+            self.pattern = re.compile(str(raw.get("pattern") or r"(?P<value>.+)"), re.DOTALL)
+        except re.error as exc:
+            raise RegisterError(f"a match rule's pattern does not compile: {exc}") from exc
+        needed = set(_GROUP.findall(self.equals)) | ({str(self.not_after)} if self.not_after else set())
+        missing = sorted(needed - set(self.pattern.groupindex))
+        if missing:
+            raise RegisterError(f"a match rule uses {', '.join(missing)}, which its pattern does not capture")
+
+    def names(self, value: str, finding: Mapping[str, Any]) -> bool:
+        """Whether one value of the record's field names this finding."""
+        got = self.pattern.fullmatch(value[:MAX_VALUE])
+        if got is None:
+            return False
+        groups = got.groupdict()
+        want = _GROUP.sub(lambda g: groups.get(g.group(1)) or "", self.equals)
+        if self.attribute == "source_key":
+            have = [str(finding.get("source_key") or "")]
+        else:
+            have = [str(v) for v in finding.get("vuln_ids") or ()]
+        if self.normalize:
+            want, have = _slug(want), [_slug(h) for h in have]
+        if want not in have:
+            return False
+        if self.not_after:
+            first, limit = str(finding.get("first_detected_at") or "")[:10], groups.get(str(self.not_after)) or ""
+            return bool(first and _DATE.match(limit) and first <= limit)
+        return True
 
 
-def records(register: Any) -> list[dict[str, Any]]:
-    """The register's records, or `RegisterError` naming the first thing wrong with its shape."""
+def rules(match: Iterable[Mapping[str, Any]] | None = None) -> list[Rule]:
+    """The compiled `match` rules, the defaults when none are given, or `RegisterError` for one that cannot work."""
+    return [Rule(r) for r in (DEFAULT_MATCH if match is None else match)]
+
+
+def records(register: Any, field_names: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+    """The register's records, each with the method's fields under `_`, or `RegisterError` naming the first thing wrong."""
     if not isinstance(register, dict) or not isinstance(register.get("decisions"), list):
         raise RegisterError("the register is not an object with a decisions list")
     seen: set[str] = set()
+    out: list[dict[str, Any]] = []
     for r in register["decisions"]:
-        if not isinstance(r, dict) or not isinstance(r.get("id"), str) or not r["id"].strip():
+        if not isinstance(r, dict):
+            raise RegisterError("a decision is not an object")
+        own = {f: field(r, f, field_names) for f in FIELDS}
+        if not isinstance(own["id"], str) or not own["id"].strip():
             raise RegisterError("a decision has no id")
-        if r["id"] in seen:
-            raise RegisterError(f"decision {r['id']} appears twice")
-        seen.add(r["id"])
-        applies = r.get("applies_to")
-        if not isinstance(applies, dict) or any(
-            not isinstance(applies.get(k, []), list) or any(not isinstance(v, str) for v in applies.get(k, []))
-            for k in ("check_ids", "vuln_ids")
-        ):
-            raise RegisterError(f"{r['id']}: applies_to must hold lists of strings")
+        if own["id"] in seen:
+            raise RegisterError(f"decision {own['id']} appears twice")
+        seen.add(own["id"])
         for k in ("decided_on", "review_by"):
-            if r.get(k) is not None and not (isinstance(r[k], str) and _DATE.match(r[k])):
-                raise RegisterError(f"{r['id']}: {k} is not a date")
-    return list(register["decisions"])
+            if own[k] is not None and not (isinstance(own[k], str) and _DATE.match(own[k])):
+                raise RegisterError(f"{own['id']}: {k} is not a date")
+        out.append({**r, "_": own})
+    return out
 
 
-def _slug(kind: str) -> str:
-    return re.sub(r"[^A-Za-z0-9]+", "-", kind).strip("-")
+def _slug(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-")
 
 
-def covers(record: Mapping[str, Any], finding: Mapping[str, Any]) -> bool:
-    """Whether a record applies to one of this adapter's findings (`source_key`, `vuln_ids`, `first_detected_at`)."""
-    applies = record["applies_to"]
-    checks, named = set(applies.get("check_ids", [])), set(applies.get("vuln_ids", []))
-    key = str(finding.get("source_key") or "")
-    for vid in finding.get("vuln_ids") or ():
-        service, _, check = str(vid).partition(":")
-        if service == "aws-securityhub" and check in checks:
-            return True
-        if service == "aws-access-analyzer" and key.replace("aws-access-analyzer:", "access-analyzer-", 1) in named:
-            return True
-        if service == "aws-guardduty":
-            prefix = f"guardduty-{_slug(check)}-"
-            first = str(finding.get("first_detected_at") or "")[:10]
-            if any(
-                n.startswith(prefix) and _DATE.match(n[len(prefix) :]) and first and first <= n[len(prefix) :]
-                for n in named
-            ):
-                return True
-    return False
+def _values(record: Mapping[str, Any], rule: Rule) -> list[str]:
+    value = field(record, rule.field)
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        return value
+    raise RegisterError(f"{record.get('_', {}).get('id') or 'a decision'}: {rule.field} must be text or a list of text")
+
+
+def covers(record: Mapping[str, Any], finding: Mapping[str, Any], match: Sequence[Rule] | None = None) -> bool:
+    """Whether a record applies to a finding (`source_key`, `vuln_ids`, `first_detected_at`) under the match rules."""
+    return any(rule.names(v, finding) for rule in (rules() if match is None else match) for v in _values(record, rule))
 
 
 def build_dispositions(
@@ -107,6 +167,10 @@ def build_dispositions(
     earlier: Mapping[str, str] | None = None,
     earlier_links: Mapping[tuple[str, str], str] | None = None,
     origin: str = "",
+    field_names: Mapping[str, str] | None = None,
+    kinds: Mapping[str, str] | None = None,
+    in_force: Iterable[str] | None = None,
+    match: Iterable[Mapping[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, int]]:
     """The GRIFT batch and the run's counts.
 
@@ -119,28 +183,35 @@ def build_dispositions(
               "findings": len(findings), "findings_covered": 0}  # fmt: skip
     covered: set[str] = set()
     links: set[tuple[str, str]] = set()
-    for r in sorted(records(register), key=lambda r: r["id"]):
+    kind_of = dict(DEFAULT_KINDS if kinds is None else kinds)
+    unknown = sorted(set(kind_of.values()) - set(METHOD_KINDS))
+    if unknown:
+        raise RegisterError(f"kinds maps to {', '.join(unknown)}, which the method has no disposition for")
+    applies = set(DEFAULT_IN_FORCE if in_force is None else in_force)
+    compiled = rules(match)
+    for full in sorted(records(register, field_names), key=lambda r: r["_"]["id"]):
+        r = full["_"]
         counts["records"] += 1
-        if r.get("status") != IN_FORCE:
+        if r["status"] not in applies:
             continue
         counts["in_force"] += 1
-        kind = KINDS.get(str(r.get("disposition")))
+        kind = kind_of.get(str(r["disposition"]))
         if kind is None:
             counts["skipped_kind"] += 1
             continue
-        mine = [f for f in findings if covers(r, f)]
+        mine = [f for f in findings if covers(full, f, compiled)]
         if not mine:
             counts["covers_nothing"] += 1
             continue
         key = {"source": SOURCE, "disposition_key": r["id"][:512]}
-        title = str(r.get("title") or "")
-        reason = " ".join(p for p in (title, str(r.get("justification") or "")) if p)
+        title = str(r["title"] or "")
+        reason = " ".join(p for p in (title, str(r["reason"] or "")) if p)
         nodes.append({
             "entity": {"ref": f"d{len(nodes)}", "entity_type": DISPOSITION, "name": f"{r['id']} {title}"[:255],
                        "dimensions": dict(DIMS)},
             "node": {**key, "kind": kind, "reason": (f"{reason} (register: {origin})" if origin else reason)[:2000] or None,
-                     "decided_by": r.get("decided_by") or None, "decided_on": r.get("decided_on") or None,
-                     "review_by": r.get("review_by") or None},
+                     "decided_by": r["decided_by"] or None, "decided_on": r["decided_on"] or None,
+                     "review_by": r["review_by"] or None},
         })  # fmt: skip
         for f in mine:
             fkey = str(f["source_key"])

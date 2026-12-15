@@ -7,11 +7,8 @@ exist. The rules are in `decisions.py`. A register that cannot be fetched or rea
 
 from __future__ import annotations
 
-import json
-import urllib.request
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any, ClassVar
-from urllib.parse import urlsplit
 
 from django.apps import apps
 from tap_cares.collectors import CollectorBase
@@ -20,7 +17,9 @@ from tap_grid.grift.upgrade import build_header
 from tap_grid.gryphon import read_scope
 from tap_grid.models import BaseModel
 
-from ...decisions import DISPOSES, RegisterError, build_dispositions
+from tap_plugin.aydlette_vdr.registers import fetch_register
+
+from ...decisions import DISPOSES, FIELDS, FINDING_ATTRIBUTES, build_dispositions
 from ...findings import CONCERNS, FINDING, SOURCE, VULNERABILITY
 
 if TYPE_CHECKING:
@@ -38,33 +37,53 @@ CONFIG_SCHEMA: dict[str, Any] = {
             "type": "string",
             "pattern": "^https://",
             "title": "Decision register URL",
-            "description": "The HTTPS URL of the register's JSON, for example the raw data/decisions.json of a "
-            "public repository.",
+            "description": "The HTTPS URL of the register's JSON, for example a raw file of a public repository.",
+        },
+        "field_names": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {f: {"type": "string", "minLength": 1, "maxLength": 128} for f in FIELDS},
+            "title": "Field names",
+            "description": "The register's own name for a field, where it differs, e.g. reason: justification.",
+        },
+        "kinds": {
+            "type": "object",
+            "additionalProperties": {"type": "string", "maxLength": 64},
+            "title": "Disposition words",
+            "description": "The register's word for a disposition, and the method's kind it means. Omitted: accepted "
+            "and risk-accepted are risk_accepted, false-positive is false_positive.",
+        },
+        "in_force": {
+            "type": "array",
+            "items": {"type": "string", "maxLength": 64},
+            "title": "In-force status values",
+            "description": "The status values that mean a decision applies. Omitted: in-force.",
+        },
+        "match": {
+            "type": "array",
+            "maxItems": 32,
+            "title": "What a decision covers",
+            "description": "Rules that say which finding a value in the record names. Omitted: applies_to.check_ids "
+            "equals the finding's vuln_id, and applies_to.findings its source_key.",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["field", "finding"],
+                "properties": {
+                    "field": {"type": "string", "minLength": 1, "maxLength": 128},
+                    "pattern": {"type": "string", "minLength": 1, "maxLength": 256},
+                    "finding": {"enum": list(FINDING_ATTRIBUTES)},
+                    "equals": {"type": "string", "minLength": 1, "maxLength": 512},
+                    "normalize": {"type": "boolean"},
+                    "not_after": {"type": "string", "minLength": 1, "maxLength": 64},
+                },
+            },
         },
     },
 }
-MAX_BYTES = 4 * 1024 * 1024
-TIMEOUT_SECONDS = 20
 _SITE_STARTED = "a1fa"
 _SITE_DONE = "a1fb"
 _SITE_NOTHING = "a1fc"
-
-
-def fetch_register(url: str) -> Any:
-    """The register at `url`. HTTPS only, no redirect to another scheme, and a size cap."""
-    if urlsplit(url).scheme != "https":
-        raise RegisterError("the register URL is not https")
-    request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "aydlette-vdr-aws-tap"})  # noqa: S310 (https checked above)
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310
-        if urlsplit(response.geturl()).scheme != "https":
-            raise RegisterError("the register URL redirected away from https")
-        body = response.read(MAX_BYTES + 1)
-    if len(body) > MAX_BYTES:
-        raise RegisterError(f"the register is larger than {MAX_BYTES} bytes")
-    try:
-        return json.loads(body)
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise RegisterError(f"the register is not JSON: {exc}") from exc
 
 
 def _model(app: str, entity_type: str) -> type[BaseModel]:
@@ -138,8 +157,12 @@ class SiteDecisionsCollector(CollectorBase):
         ctx.declare_no_surfaces()
         register = fetch_register(url)
         grid = load_grid()
-        doc, counts = build_dispositions(register, grid["findings"], earlier=grid["earlier"],
-                                         earlier_links=grid["earlier_links"], origin=url)  # fmt: skip
+        settings = self.config.settings
+        doc, counts = build_dispositions(
+            register, grid["findings"], earlier=grid["earlier"], earlier_links=grid["earlier_links"], origin=url,
+            field_names=settings.get("field_names"), kinds=settings.get("kinds"), in_force=settings.get("in_force"),
+            match=settings.get("match"),
+        )  # fmt: skip
         summary = (
             f"{counts['records']} decisions in the register, {counts['in_force']} in force; {counts['written']} written "
             f"as dispositions on {counts['findings_covered']} of {counts['findings']} open findings; "
