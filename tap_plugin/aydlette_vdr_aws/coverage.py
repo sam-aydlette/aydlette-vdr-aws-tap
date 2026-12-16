@@ -52,12 +52,14 @@ SOURCES: tuple[Source, ...] = (
            "Compliance findings with AWS-maintained control mappings (managed packs: NIST 800-53 Rev 5 and others).",
            False),
     Source("access_analyzer", "IAM Access Analyzer", ("access_analyzer",),
-           "An AWS-computed public verdict on resource policies: a second inside-out observer.", False),
+           "An AWS-computed public verdict on resource policies: a second inside-out observer, read by the "
+           "aws_observer collector, which also reads its silence as no path for KMS keys and DynamoDB tables. Its findings are also findings the method rates (aws_findings).", True),
     Source("security_hub", "Security Hub", ("securityhub_hub", "securityhub_hub_v2"),
            "Control findings, read by the aws_findings collector. Resource criticality, a review signal for "
            "MissionCriticality, is not read yet.", True),
     Source("guardduty", "GuardDuty", ("guardduty_detector",),
-           "Threat findings: exploitation observed, which makes a finding LEV.", False),
+           "Threat findings: exploitation observed, which makes a finding LEV. Read by the aws_findings "
+           "collector, which also rates each GuardDuty finding itself.", True),
     Source("inspector", "Amazon Inspector", ("inspector2_finding",),
            "CVE findings for Lambda, ECR and EC2: the advisory feed's source. aws_core projects them into "
            "compliance_core itself (its inspector_compliance_findings option), so they reach the method with no "

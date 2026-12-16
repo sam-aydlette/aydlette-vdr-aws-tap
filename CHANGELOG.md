@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.4.0
+
+Adds two finding sources, a second inside-out observer and a reader for a provider's decision register. Requires TAP
+0.7.0 or later, aydlette_vdr 0.4.0, aws_core 0.10.4, compliance_core 0.9.2 and computing_core 0.13.0. No migration.
+
+- GuardDuty and IAM Access Analyzer findings become the method's findings, beside Security Hub's. Each is read from its
+  own node, so none is written twice. Archiving one in AWS does not close it.
+- A GuardDuty finding that is a detected threat marks every finding on the same resource or declared component as
+  exploited, which the method rates likely exploitable. A `Policy:` type is a finding and no signal. The mark is
+  deleted on the first run after GuardDuty stops reporting the threat.
+- Access Analyzer is a second inside-out observer. A resource with an external-access finding gets a path when any
+  finding is public and no path when none is.
+- A KMS key or DynamoDB table with no finding gets "no path" (method `access-analyzer-no-finding`), but only when an
+  active account or organization analyzer in the same account and region was read in full, has no archive rule, and
+  both it and the resource have a read time. Otherwise the resource stays unobserved (G7).
+- A new collector, `site_decisions`, reads a provider's decision register over HTTPS and writes each in-force decision
+  as a disposition on the open findings it covers. A decision the register drops is deleted. Field names, disposition
+  words, in-force status values and the matching rules are run-configuration settings, so no register's conventions
+  are in the code.
+- The CI record installs aydlette_vdr from its `v0.4.0` tag.
+
+Known limits, none of them new:
+
+- Access answers are still withheld until aws_core collects identity policies (aws-core-tap#358). A configuration
+  finding whose check record names a credential or account precondition therefore stays likely exploitable, even with
+  the record decided.
+- The "no finding" rule needs an analyzer in the resource's own region. A resource in a region with no analyzer stays
+  unobserved.
+
 ## 0.3.0
 
 Moves the adapter to TAP 0.7 and closes the adapter's gaps from the 2026-12-12 review. Requires TAP 0.7.0 or later,

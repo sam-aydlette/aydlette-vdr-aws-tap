@@ -1,5 +1,5 @@
 manifest_version = "0"
-plugin_version = "0.3.0"
+plugin_version = "0.4.0"
 requires_tap = ">=0.7.0"  # the CARES dimension key is tap.cares (tap 0663242)
 slug = "aydlette_vdr_aws"
 name = "Aydlette VDR AWS"
@@ -27,4 +27,4 @@ status = "compatible"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in: depends_on closure + self, offline, credential-free."
-sha256 = "dd6ddb71e49f199a7e806839778ac730fb3171941d7f3a3f9ce2dcf86c841888"
+sha256 = "83351ba828f0ee4264c10afba1fab1f20a0c378ac53a0f86385c2243e83b717d"

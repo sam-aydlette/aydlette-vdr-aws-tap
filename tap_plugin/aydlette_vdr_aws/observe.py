@@ -21,8 +21,13 @@ Internet paths (kind ``internet-path``):
 | API Gateway stage | the answer for the API it deploys (`DEPLOYS_API`) | apigw-stage-of-api |
 | IAM user | a console password (login profile): the AWS sign-in page is on the internet | iam-console-password |
 | IAM role | its trust policy lets any AWS principal assume it without a condition | iam-role-public-trust |
-| A type in POLICY_NOT_COLLECTED | no answer: its resource policy is not collected | (none) |
+| A type in POLICY_NOT_COLLECTED | no answer from these rules: its resource policy is not collected. A KMS key or DynamoDB table can still get "no path" from IAM Access Analyzer's silence (`analyzer_clear`) | (none) |
 | A type in NO_PUBLIC_ENDPOINT | no path, unless its resource policy is public | aws-api-only |
+
+A second answer, from AWS's own evaluation (`analyzer_paths`): IAM Access Analyzer reports each resource whose policy
+grants access from outside the account, and says whether that access is public. A resource with such a finding gets
+its own observation: a path when any of its findings is public, no path when none is. A resource with no finding gets
+nothing, because the absence of a finding does not show the analyzer covers the resource. Rule: access-analyzer-external-access.
 
 Configured flows (kind ``flow``): a CloudFront origin to its S3 bucket or API Gateway API, and an `INVOKES_LAMBDA` edge
 (API Gateway or EventBridge to Lambda). These are what make a component public-backed.
@@ -552,6 +557,110 @@ def _role_trust(
 #: an identity policy can grant sts:AssumeRole, iam:PassRole or an escalation action to someone else. So no access answer
 #: is emitted, and every credential precondition stays unresolved, which the method reads as LEV (REQ-LEV-11).
 IDENTITY_POLICIES_COLLECTED = False
+
+
+#: The analyzer finding type that speaks to who outside the account a policy admits. Unused-access findings do not.
+EXTERNAL_ACCESS = "ExternalAccess"
+
+
+def analyzer_paths(findings: list[dict[str, Any]], concerns: dict[str, list[str]]) -> list[Found]:
+    """IAM Access Analyzer's verdict on each resource it has an external-access finding for, one answer per resource.
+
+    `findings` are aws_core's analyzer findings, each with its `entity_id`; `concerns` maps a finding's entity id to the
+    resources it concerns. A resolved finding says the access is gone, so it answers nothing. An archived one still
+    describes the policy. The answer is as old as the oldest analysis it rests on (`extra["observed_at"]`)."""
+    per: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for f in findings:
+        if f.get("finding_type") == EXTERNAL_ACCESS and f.get("status") in ("ACTIVE", "ARCHIVED"):
+            for target in concerns.get(str(f.get("entity_id")), ()):
+                per[target].append(f)
+    out: list[Found] = []
+    for target, mine in sorted(per.items()):
+        if any(f.get("is_public") is None for f in mine):
+            continue  # the analyzer's verdict was not read: no answer
+        public = sorted(str(f.get("finding_id")) for f in mine if f.get("is_public"))
+        ids = sorted(str(f.get("finding_id")) for f in mine)
+        times = sorted(str(f["analyzed_at"]) for f in mine if f.get("analyzed_at"))
+        out.append(Found(
+            target, "internet-path", bool(public), "access-analyzer-external-access",
+            f"IAM Access Analyzer evaluates the policy as public (findings {', '.join(public)})" if public
+            else f"IAM Access Analyzer finds access from outside the account and none of it public (findings {', '.join(ids)})",
+            extra={"observed_at": times[0] if len(times) == len(mine) else None,
+                   "arn": next((str(f["resource_arn"]) for f in mine if f.get("resource_arn")), None)},
+        ))  # fmt: skip
+    return out
+
+
+#: Types whose resource policy aws_core does not collect and IAM Access Analyzer does analyse. For these, an analyzer
+#: that covers the resource and reports nothing about it is the inside-out answer.
+ANALYZER_COVERS: frozenset[str] = frozenset(AWS + t for t in ("kms_key", "dynamodb_table"))
+_ANALYZER_SCOPES = ("ACCOUNT", "ORGANIZATION")
+
+
+def _home(arn: str | None) -> tuple[str, str] | None:
+    """The (region, account) an ARN names, or None when it names neither."""
+    parts = str(arn or "").split(":")
+    return (parts[3], parts[4]) if len(parts) > 5 and parts[0] == "arn" and parts[3] and parts[4] else None
+
+
+def analyzer_clear(
+    resources: list[Resource],
+    analyzers: list[dict[str, Any]],
+    ruled: set[str],
+    findings: list[dict[str, Any]],
+    concerns: dict[str, list[str]],
+) -> list[Found]:
+    """ "No path" for a resource of a type in `ANALYZER_COVERS` that an external-access analyzer covers and has no
+    finding for.
+
+    Absence is an answer only when it can be trusted, so every condition must hold. The analyzer is in the resource's
+    account and region, is ACTIVE, and analyses external access for the account or the organization. aws_core read all
+    of its active findings (`active_finding_counts_complete`, not `active_findings_truncated`). It has no archive rule
+    (`ruled` holds the ARNs of analyzers that do): a rule archives a finding as it is made, and aws_core keeps closed
+    findings only for a while, so a rule could hide one. And the resource has no active or archived external-access
+    finding, public or not: one that exists is `analyzer_paths`' to answer. The answer is as old as the older of the
+    two reads it rests on, the resource's and the analyzer's."""
+    usable: dict[tuple[str, str], dict[str, Any]] = {}
+    for a in analyzers:
+        home = _home(a.get("analyzer_arn"))
+        if (
+            home is not None
+            and a.get("status") == "ACTIVE"
+            and a.get("analyzer_type") in _ANALYZER_SCOPES
+            and a.get("active_finding_counts_complete") is True
+            and a.get("active_findings_truncated") is False
+            and a.get("analyzer_arn") not in ruled
+            and a.get("observed_at") is not None
+        ):
+            usable.setdefault(home, a)
+    has_finding = {
+        target
+        for f in findings
+        if f.get("finding_type") == EXTERNAL_ACCESS and f.get("status") in ("ACTIVE", "ARCHIVED")
+        for target in concerns.get(str(f.get("entity_id")), ())
+    }
+    flagged_arns = {
+        str(f.get("resource_arn"))
+        for f in findings
+        if f.get("finding_type") == EXTERNAL_ACCESS
+        and f.get("status") in ("ACTIVE", "ARCHIVED")
+        and f.get("resource_arn")
+    }
+    out: list[Found] = []
+    for r in sorted(resources, key=lambda r: r.entity_id):
+        home = _home(r.arn)
+        if r.entity_type not in ANALYZER_COVERS or home is None or r.observed_at is None:
+            continue
+        analyzer = usable.get(home)
+        if analyzer is None or r.entity_id in has_finding or r.arn in flagged_arns:
+            continue
+        out.append(Found(
+            r.entity_id, "internet-path", False, "access-analyzer-no-finding",
+            f"IAM Access Analyzer {analyzer.get('analyzer_name') or ''} ({analyzer['analyzer_type']}, ACTIVE, no archive "
+            "rule, all active findings read) has no external-access finding for this resource",
+            extra={"observed_at": min(r.observed_at, analyzer["observed_at"]).isoformat(), "arn": r.arn},
+        ))  # fmt: skip
+    return out
 
 
 def access_holders(resources: list[Resource], edges: list[Edge]) -> list[Found]:

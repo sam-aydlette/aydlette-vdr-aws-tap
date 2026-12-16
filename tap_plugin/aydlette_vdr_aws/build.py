@@ -35,9 +35,11 @@ def build_document(
     now: datetime,
     prefix: str = "",
     earlier_access: dict[str, str] | None = None,
+    analyzer: list[observe.Found] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The GRIFT batch and the run's counts. Pure apart from the inputs. `earlier_access` maps the observation key of
-    each access observation an earlier run wrote to its entity id: one this run does not write again is deleted."""
+    each access observation an earlier run wrote to its entity id: one this run does not write again is deleted.
+    `analyzer` is IAM Access Analyzer's answers (`observe.analyzer_paths`), written beside the rules' own."""
     stamp = now.isoformat()
     nodes: list[dict[str, Any]] = []
     out_edges: list[dict[str, Any]] = []
@@ -139,7 +141,9 @@ def build_document(
 
     def read_at(found: observe.Found) -> str:
         """The oldest time aws_core read the resources the observation rests on; the run's time only when no resource
-        carries one (a loader that supplies none, as in unit tests)."""
+        carries one (a loader that supplies none, as in unit tests). An answer that states its own time keeps it."""
+        if found.extra.get("observed_at"):
+            return str(found.extra["observed_at"])
         times = [by_id[i].observed_at for i in (found.target, found.source) if i in by_id and by_id[i].observed_at]
         return min(t for t in times if t is not None).isoformat() if times else stamp
 
@@ -165,6 +169,17 @@ def build_document(
             continue
         observation(found, f"{r.arn or r.entity_id}|internet-path")
         counts["paths_found" if found.path_found else "no_path"] += 1
+    # Access Analyzer's answers are keyed apart from the rules', so both stand and reconciliation reads either: a path
+    # from one is a path.
+    for found in analyzer or []:
+        target = by_id.get(found.target)
+        observation(found, f"{(target.arn if target else None) or found.extra.get('arn') or found.target}"
+                           "|internet-path|access-analyzer")  # fmt: skip
+        counts[
+            "analyzer_paths" if found.path_found
+            else "analyzer_clear" if found.method == "access-analyzer-no-finding"
+            else "analyzer_no_path"
+        ] += 1  # fmt: skip
     for r in resources:
         found = observe.unauth_ingress(r, ctx)
         if found is not None:
@@ -215,7 +230,8 @@ def build_document(
                     "source": BATCH_SOURCE,
                     "name": title,
                     "description": "Declarations from AWS tags, inside-out internet-path, unauth-ingress and access "
-                    "observations and configured flows, derived from aws_core's nodes (no AWS call).",
+                    "observations, IAM Access Analyzer's verdicts and configured flows, derived from aws_core's nodes "
+                    "(no AWS call).",
                     "description_json": {
                         "format": "tap.aydlette_vdr_aws.run-v0",
                         "data": {**counts, "uncovered_declared_types": dict(uncovered)},

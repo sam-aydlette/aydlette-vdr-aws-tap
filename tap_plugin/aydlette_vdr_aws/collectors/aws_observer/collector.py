@@ -102,6 +102,72 @@ def load_resources(*, db_alias: str = "default") -> tuple[list[observe.Resource]
     return out, edges
 
 
+ANALYZER_FINDING = "aws_core__aws_access_analyzer_finding"
+CONCERNS_RESOURCE = "CONCERNS_RESOURCE__aws_core"
+_ANALYZER_FIELDS = ("finding_id", "finding_type", "status", "is_public", "resource_arn", "analyzed_at")
+
+
+def load_analyzer(*, db_alias: str = "default") -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
+    """Every IAM Access Analyzer finding on the grid, and the resources each one concerns."""
+    scope = read_scope.DEFAULT_SCOPE
+    models = [
+        m
+        for m in apps.get_app_config("aws_core").get_models()
+        if issubclass(m, BaseModel) and getattr(m, "ENTITY_TYPE", None) == ANALYZER_FINDING
+    ]
+    rows = [
+        {"entity_id": str(r.entity_id), **{f: getattr(r, f) for f in _ANALYZER_FIELDS}}
+        for model in models
+        for r in read_scope.node_relation(scope, model, db_alias=db_alias)
+    ]
+    ids = {r["entity_id"] for r in rows}
+    concerns: dict[str, list[str]] = {}
+    rel = read_scope.edge_relation(scope, db_alias=db_alias).filter(edge_type=CONCERNS_RESOURCE)
+    for a, b in rel.values_list("from_entity_id", "to_entity_id"):
+        if str(a) in ids:
+            concerns.setdefault(str(a), []).append(str(b))
+    return rows, concerns
+
+
+ANALYZER = "aws_core__aws_access_analyzer"
+ARCHIVE_RULE = "aws_core__aws_access_analyzer_archive_rule"
+_ANALYZER_OWN = ("analyzer_arn", "analyzer_name", "analyzer_type", "status", "active_finding_counts_complete",
+                 "active_findings_truncated")  # fmt: skip
+
+
+def load_analyzers(*, db_alias: str = "default") -> tuple[list[dict[str, Any]], set[str]]:
+    """Every IAM Access Analyzer on the grid with when aws_core last read it, and the ARNs of those with an archive rule."""
+    scope = read_scope.DEFAULT_SCOPE
+    by_type = {
+        getattr(m, "ENTITY_TYPE", None): m
+        for m in apps.get_app_config("aws_core").get_models()
+        if issubclass(m, BaseModel)
+    }
+    rows = [
+        {"entity_id": str(r.entity_id), **{f: getattr(r, f) for f in _ANALYZER_OWN}}
+        for r in (read_scope.node_relation(scope, by_type[ANALYZER], db_alias=db_alias) if ANALYZER in by_type else [])
+    ]
+    read = {
+        str(pk): seen or written
+        for pk, seen, written in Entity.objects.using(db_alias)
+        .filter(pk__in=[r["entity_id"] for r in rows])
+        .values_list("pk", "last_observed_at", "updated_at")
+    }
+    rows = [{**r, "observed_at": read.get(r["entity_id"])} for r in rows]
+    ruled = (
+        {
+            str(arn)
+            for arn in read_scope.node_relation(scope, by_type[ARCHIVE_RULE], db_alias=db_alias).values_list(
+                "analyzer_arn", flat=True
+            )
+            if arn
+        }
+        if ARCHIVE_RULE in by_type
+        else set()
+    )
+    return rows, ruled
+
+
 def load_earlier_access(*, db_alias: str = "default") -> dict[str, str]:
     """The access observations this observer wrote earlier and that are still live, by observation key."""
     from tap_plugin.aydlette_vdr.models import Observation
@@ -133,12 +199,18 @@ class AwsObserverCollector(CollectorBase):
             report.set_summary(summary)
             report.info(_SITE_NOTHING, "NOTHING_TO_DO", summary)
             return
-        doc, counts = build_document(resources, edges, datetime.now(UTC), earlier_access=load_earlier_access())
+        analysed = load_analyzer()
+        doc, counts = build_document(
+            resources, edges, datetime.now(UTC), earlier_access=load_earlier_access(),
+            analyzer=observe.analyzer_paths(*analysed) + observe.analyzer_clear(resources, *load_analyzers(), *analysed),
+        )  # fmt: skip
         doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
         ctx.submit_grift(doc)
         summary = (
             f"{counts.get('declarations', 0)} declarations over {counts.get('declared_resources', 0)} tagged resources; "
             f"{counts.get('paths_found', 0)} internet paths, {counts.get('no_path', 0)} without; {counts.get('flows', 0)} flows; "
+            f"Access Analyzer: {counts.get('analyzer_paths', 0)} public, {counts.get('analyzer_no_path', 0)} not public, "
+            f"{counts.get('analyzer_clear', 0)} with no finding; "
             f"{counts.get('access_holders', 0)} access holders, {counts.get('access_no_holder', 0)} policies nobody holds, "
             f"{counts.get('access_withheld', 0)} roles and policies withheld (identity policies not collected), "
             f"{counts.get('access_retired', 0)} earlier access answers deleted; "

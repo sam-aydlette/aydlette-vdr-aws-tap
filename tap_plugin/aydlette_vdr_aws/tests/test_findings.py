@@ -72,6 +72,112 @@ def test_a_finding_with_no_control_or_severity_gets_no_record_or_facts():
     assert "first_detected_at" not in nodes[0]["node"]
 
 
+def gd(key="g1", **over: Any) -> dict[str, Any]:
+    return {
+        "entity_id": key, "finding_arn": f"arn:guardduty/{key}", "finding_type": "Backdoor:Lambda/C&CActivity.B",
+        "title": "A function is talking to a command and control server.", "description": "It is.",
+        "severity_label": "HIGH", "first_seen": "2026-11-20T00:00:00.000Z", "archived": False, **over,
+    }  # fmt: skip
+
+
+def aa(key="a1", **over: Any) -> dict[str, Any]:
+    return {
+        "entity_id": key, "finding_id": f"uuid-{key}", "finding_type": "ExternalAccess", "status": "ACTIVE",
+        "is_public": False, "resource_arn": "arn:aws:iam::111122223333:role/ci", "resource_type": "AWS::IAM::Role",
+        "created_at": "2026-11-19T00:00:00Z", **over,
+    }  # fmt: skip
+
+
+def marks(nodes):
+    return {f["facts_key"] for f in of(nodes, fx.FACTS) if f.get("exploitation_observed")}
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-findings-12")
+def test_a_guardduty_finding_is_an_open_finding_keyed_by_its_type_and_archiving_does_not_close_it():
+    doc, counts = fx.build_findings(
+        [], {"g1": ["fn"]}, guardduty=[gd(), gd("g2", archived=True, finding_type="Policy:IAMUser/RootCredentialUsage")]
+    )
+    nodes, edges = doc["batches"][0]["nodes"], doc["batches"][0]["edges"]
+    found = {f["source_key"]: f for f in of(nodes, fx.FINDING)}
+    assert {k: f["status"] for k, f in found.items()} == {"arn:guardduty/g1": "open", "arn:guardduty/g2": "open"}
+    assert found["arn:guardduty/g1"]["first_detected_at"] == "2026-11-20T00:00:00.000Z"
+    assert sorted(v["vuln_id"] for v in of(nodes, fx.VULNERABILITY)) == [
+        "aws-guardduty:Backdoor:Lambda/C&CActivity.B", "aws-guardduty:Policy:IAMUser/RootCredentialUsage"]  # fmt: skip
+    assert {f["scanner_severity"] for f in of(nodes, fx.FACTS) if f.get("scanner_severity")} == {"high"}
+    carries = [e["edge"] for e in edges if e["edge"]["edge_type"] == fx.CARRIES]
+    assert [(e["from_entity_id"], e["to_key"]["key"]["source_key"]) for e in carries] == [("fn", "arn:guardduty/g1")]
+    assert counts["guardduty_open"] == 2 and counts["archived_kept_open"] == 1 and counts["open_without_resource"] == 1
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-findings-13")
+def test_an_access_analyzer_finding_is_open_until_resolved_and_has_no_severity():
+    rows = [aa(), aa("a2", status="ARCHIVED", is_public=True), aa("a3", status="RESOLVED")]
+    doc, counts = fx.build_findings([], {"a1": ["role"]}, analyzer=rows)
+    nodes, edges = doc["batches"][0]["nodes"], doc["batches"][0]["edges"]
+    status = {f["source_key"]: f["status"] for f in of(nodes, fx.FINDING)}
+    assert status == {"aws-access-analyzer:uuid-a1": "open", "aws-access-analyzer:uuid-a2": "open",
+                      "aws-access-analyzer:uuid-a3": "resolved"}  # fmt: skip
+    assert [v["vuln_id"] for v in of(nodes, fx.VULNERABILITY)] == ["aws-access-analyzer:ExternalAccess"]
+    assert of(nodes, fx.FACTS) == []  # the analyzer states no severity, and the adapter invents none
+    assert of(nodes, fx.FINDING)[0]["first_detected_at"] == "2026-11-19T00:00:00Z"
+    assert [e["edge"]["from_entity_id"] for e in edges if e["edge"]["edge_type"] == fx.CARRIES] == ["role"]
+    assert counts["analyzer_open"] == 2 and counts["resolved"] == 1 and counts["archived_kept_open"] == 1
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-findings-13")
+def test_the_three_sources_share_one_stream_and_each_finding_is_written_once():
+    doc, counts = fx.build_findings(
+        [sh(), sh("fwd", product_name="GuardDuty")], {"f1": ["bucket"]}, guardduty=[gd()], analyzer=[aa()]
+    )
+    keys = [f["source_key"] for f in of(doc["batches"][0]["nodes"], fx.FINDING)]
+    assert sorted(keys) == ["arn:finding/f1", "arn:guardduty/g1", "aws-access-analyzer:uuid-a1"]
+    assert counts["open"] == 3 and counts["skipped_other_product"] == 1  # the forwarded copy is not a second finding
+    assert (counts["securityhub_open"], counts["guardduty_open"], counts["analyzer_open"]) == (1, 1, 1)
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-findings-3")
+def test_a_guardduty_threat_marks_every_finding_of_its_component_exploited():
+    # The threat is on the function. Its role shares the component; the bucket does not.
+    concerns = {"g1": ["fn"], "f1": ["role"], "f2": ["bucket"], "a1": ["fn"]}
+    doc, counts = fx.build_findings(
+        [sh(), sh("f2")], concerns, guardduty=[gd()], analyzer=[aa()],
+        siblings={"fn": ["fn", "role"], "role": ["fn", "role"]}, carried={"role": ["inspector-1"], "bucket": ["inspector-2"]},
+    )  # fmt: skip
+    nodes, edges = doc["batches"][0]["nodes"], doc["batches"][0]["edges"]
+    assert marks(nodes) == {"exploitation|arn:finding/f1", "exploitation|arn:guardduty/g1",
+                            "exploitation|aws-access-analyzer:uuid-a1", "exploitation|inspector-1"}  # fmt: skip
+    # A finding another source wrote is reached by its entity id, this adapter's own by their keys.
+    described = {
+        e["edge"]["from_key"]["key"]["facts_key"]: e["edge"] for e in edges if e["edge"]["edge_type"] == fx.DESCRIBES
+    }
+    assert described["exploitation|inspector-1"]["to_entity_id"] == "inspector-1"
+    assert described["exploitation|arn:finding/f1"]["to_key"]["key"]["source_key"] == "arn:finding/f1"
+    assert "Backdoor:Lambda/C&CActivity.B" in next(
+        n["entity"]["name"] for n in nodes if n["node"].get("facts_key") == "exploitation|inspector-1")  # fmt: skip
+    assert counts["threatened_resources"] == 2 and counts["exploitation_marks"] == 4
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-findings-3")
+def test_a_policy_type_guardduty_finding_and_one_with_no_resource_mark_nothing():
+    policy = gd(finding_type="Policy:IAMUser/RootCredentialUsage")
+    doc, counts = fx.build_findings([sh()], {"g1": ["bucket"], "f1": ["bucket"]}, guardduty=[policy, gd("g2")])
+    assert marks(doc["batches"][0]["nodes"]) == set()
+    assert counts["threatened_resources"] == 0 and counts["exploitation_marks"] == 0
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-findings-3")
+def test_an_archived_threat_still_marks_and_a_mark_not_written_again_is_deleted():
+    concerns = {"g1": ["bucket"], "f1": ["bucket"]}
+    earlier = {"exploitation|arn:finding/f1": "E1", "exploitation|arn:finding/gone": "E2"}
+    doc, counts = fx.build_findings([sh()], concerns, guardduty=[gd(archived=True)], earlier_marks=earlier)
+    assert "exploitation|arn:finding/f1" in marks(doc["batches"][0]["nodes"])  # archiving is no named decision
+    assert [d["entity_id"] for d in doc["batches"][0]["deletes"]["nodes"]] == ["E2"] and counts["marks_retired"] == 1
+    # The threat is gone from GuardDuty: every earlier mark goes, and nothing is marked.
+    doc, counts = fx.build_findings([sh()], concerns, earlier_marks=earlier)
+    assert marks(doc["batches"][0]["nodes"]) == set()
+    assert [d["entity_id"] for d in doc["batches"][0]["deletes"]["nodes"]] == ["E1", "E2"]
+
+
 @pytest.mark.spec("req-aydlette-vdr-aws-findings-6")
 @pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
 def test_a_security_hub_finding_on_a_grid_is_rated_by_the_method():
@@ -199,3 +305,78 @@ def test_an_inspector_finding_projected_by_aws_core_is_rated_by_the_method():
     assert row["environmental"]["base_vector"] == vector  # the projection's CVSS is what the method reads
     assert not row["irv"] and row["irv_basis"] == "declared internal"
     assert row["environmental"]["modified"] == {"MAV": "A"}  # the backed perimeter, applied to Inspector's vector
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-findings-3")
+@pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+def test_a_guardduty_threat_on_a_grid_makes_the_components_findings_lev_until_it_is_gone():
+    """A control finding on an internal bucket whose check record is decided and satisfied is NLEV. A GuardDuty threat
+    on the bucket makes it LEV by observed exploitation, through the collector's own loaders. With the threat gone, the
+    next run deletes the mark and the finding is NLEV again."""
+    from django.apps import apps
+    from tap_plugin.aydlette_vdr.searches.pain import evaluate_rows
+    from tap_plugins.seeding import seed_plugin
+
+    from tap_grid.grift import grift_import
+    from tap_grid.grift.upgrade import build_header
+    from tap_grid.models import Entity
+    from tap_grid.services import create_edge, create_node, delete_node
+
+    from tap_plugin.aydlette_vdr_aws.collectors.aws_findings.collector import load_findings, load_other_sources
+
+    for slug in ("fedramp_20x_vdr", "aydlette_vdr"):
+        for outcome in seed_plugin(apps.get_app_config(slug), actor=None, exclude=("run_configuration",)):
+            assert outcome.read_error is None and outcome.result.success, (slug, outcome)
+
+    def node(etype: str, payload: dict[str, Any]) -> Entity:
+        made = create_node(etype, payload)
+        assert made.success, (etype, made.errors)
+        return Entity.objects.get(pk=made.entity_id)
+
+    bucket = node("aws_core__aws_s3_bucket", {"name": "fixture-logs", "bucket_arn": "arn:aws:s3:::fixture-logs"})
+    decl = node("aydlette_vdr__declaration", {
+        "source": "fixture", "declaration_key": "logs", "exposure_intent": "internal", "data": ["internal"],
+        "agency_scope": "one", "exposure_rationale": "Fixture: a log bucket."})  # fmt: skip
+    create_edge(decl, bucket, "DECLARES_COMPONENT__aydlette_vdr", {})
+    seen = node("aydlette_vdr__observation", {
+        "source": "fixture", "observation_key": "logs|inside-out", "observer": "inside-out", "kind": "internet-path",
+        "path_found": False, "observed_at": (NOW - timedelta(hours=1)).isoformat(), "method": "fixture",
+        "evidence": "fixture: no path"})  # fmt: skip
+    create_edge(seen, bucket, "OBSERVES_COMPONENT__aydlette_vdr", {})
+    flows = node("aydlette_vdr__observation", {
+        "source": "fixture", "observation_key": "logs|flow", "observer": "inside-out", "kind": "flow",
+        "path_found": False, "observed_at": (NOW - timedelta(hours=1)).isoformat(), "method": "fixture",
+        "evidence": "fixture: the observer looked and nothing sends to it"})  # fmt: skip
+    create_edge(flows, bucket, "OBSERVES_COMPONENT__aydlette_vdr", {})
+    # Decided: the control needs a network sender, and nothing sends to this internal bucket.
+    node("aydlette_vdr__check_record", {
+        "check_id": "aws-securityhub:S3.8", "precondition": "network", "rationale": "Fixture.",
+        "decided_by": "Fixture Owner", "decided_on": "2026-11-01", "review_by": "2027-11-01"})  # fmt: skip
+    control = node("aws_core__aws_securityhub_finding", {
+        "name": "control", "product_arn": "arn:aws:securityhub:us-east-1::product/aws/securityhub",
+        **{k: v for k, v in sh("control").items() if k != "entity_id"}})  # fmt: skip
+    create_edge(control, bucket, "CONCERNS_RESOURCE__aws_core", {})
+
+    def run() -> tuple[dict[str, Any], dict[str, int]]:
+        rows, concerns = load_findings()
+        more, others = load_other_sources()
+        doc, counts = fx.build_findings(rows, {**concerns, **more}, **others)
+        doc["metadata"] = build_header(doc)
+        result = grift_import(doc)
+        assert result.success, result.errors
+        evaluated, _ = evaluate_rows({"profile_id": "aydlette-starter", "now": NOW.isoformat()}, deadlines=False)
+        return {r["source_key"]: r for r in evaluated}, counts
+
+    rows, counts = run()
+    assert not rows["arn:finding/control"]["lev"] and counts["exploitation_marks"] == 0
+
+    threat = node("aws_core__aws_guardduty_finding", {
+        "name": "threat", **{k: v for k, v in gd("threat").items() if k != "entity_id"}})  # fmt: skip
+    create_edge(threat, bucket, "CONCERNS_RESOURCE__aws_core", {})
+    rows, counts = run()
+    assert rows["arn:finding/control"]["lev"] and rows["arn:finding/control"]["lev_basis"] == "exploitation observed"
+    assert rows["arn:guardduty/threat"]["lev"] and counts["exploitation_marks"] == 2
+
+    assert delete_node(str(threat.pk)).success
+    rows, counts = run()
+    assert not rows["arn:finding/control"]["lev"] and counts["marks_retired"] == 2

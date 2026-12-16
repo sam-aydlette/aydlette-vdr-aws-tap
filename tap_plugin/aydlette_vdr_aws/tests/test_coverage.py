@@ -49,7 +49,8 @@ def test_sources_are_on_when_aws_core_holds_a_node():
     assert rows["access_analyzer"]["on"] is True and rows["security_hub"]["nodes"] == 2
     assert rows["config_recorder"]["on"] is False
     assert rows["inspector"]["on"] is None and rows["inspector"]["regions"] == {}  # no region was asked
-    assert [k for k, s in rows.items() if s["read_by_adapter"]] == ["security_hub"]  # its control findings
+    # Security Hub's control findings, Access Analyzer's verdicts and findings, GuardDuty's threats and findings.
+    assert [k for k, s in rows.items() if s["read_by_adapter"]] == ["access_analyzer", "security_hub", "guardduty"]
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-coverage-4")

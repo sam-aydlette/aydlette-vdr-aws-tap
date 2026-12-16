@@ -14,6 +14,7 @@ class AydletteVdrAwsConfig(TapPluginConfig):
         from tap_plugin.aydlette_vdr_aws.collectors.aws_findings.collector import AwsFindingsCollector
         from tap_plugin.aydlette_vdr_aws.collectors.aws_observer.collector import AwsObserverCollector
         from tap_plugin.aydlette_vdr_aws.collectors.outside_in.collector import AwsOutsideInCollector
+        from tap_plugin.aydlette_vdr_aws.collectors.site_decisions.collector import SiteDecisionsCollector
 
         register_collector(
             key="aws_observer",
@@ -46,5 +47,16 @@ class AydletteVdrAwsConfig(TapPluginConfig):
                 "Turns the Security Hub control findings aws_core holds into compliance_core findings, each carried by "
                 "the resources it concerns, so the vulnerability-evidence method evaluates them. Reads the grid, calls "
                 "no AWS API and needs no credential; run it after each aws_core sweep."
+            ),
+        )
+        register_collector(
+            key="site_decisions",
+            scope="aydlette_vdr_aws",
+            cls=SiteDecisionsCollector,
+            name="Aydlette VDR Decision Register",
+            description=(
+                "Reads a provider's decision register (one JSON document over HTTPS) and writes each in-force decision "
+                "as a disposition on the open findings it covers, deleting those the register no longer holds. No "
+                "credentials, no AWS API. Run it after aws_findings."
             ),
         )
