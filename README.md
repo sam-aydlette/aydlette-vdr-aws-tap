@@ -191,7 +191,9 @@ first run after GuardDuty stops reporting the threat. Archiving does not remove 
 
 Access Analyzer is also a second inside-out observer (see [Observe](#2-observe-inside-out-rules)): a resource with an
 external-access finding gets a second observation, a path when any finding is public and no path when none is. A
-resource with no finding gets none, because the absence of a finding does not show the analyzer covers it.
+resource with no finding gets one only where the analyzer is shown to cover it, which today is a KMS key or a DynamoDB
+table under the conditions in that section. Elsewhere the absence of a finding does not show the analyzer covers the
+resource, so it gets none.
 
 ## 5. Coverage
 
