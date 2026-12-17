@@ -42,7 +42,7 @@ Statuses follow the core spec: an acceptance criterion is `Implemented` only whe
 | req-aydlette-vdr-aws-flows | [Flows](#flows) | In Development | Configured flows (CloudFront origins, INVOKES_LAMBDA) are observed; ReceivesFrom tags declare flows and what they carry. |
 | req-aydlette-vdr-aws-access | [Access](#access) | Implemented | Who holds an IAM role or customer-managed policy, from trust policies, `ASSUMES_ROLE` and `ATTACHES_POLICY`; emitted only when every holder is on the grid. |
 | req-aydlette-vdr-aws-ingress | [Unauthenticated Ingress](#unauthenticated-ingress) | Implemented | Whether a request can reach a component without authenticating, from API Gateway route authorization, the token issuer's sign-up setting and function URL auth; answered only where every request is visible. |
-| req-aydlette-vdr-aws-outside-in | [Outside-In Probe](#outside-in-probe) | Implemented | One TLS connection and one GET per internet endpoint, attributed by hostname; a failed probe is never read as no path. |
+| req-aydlette-vdr-aws-outside-in | [Outside-In Probe](#outside-in-probe) | Implemented | One TLS connection and one GET per internet endpoint, attributed by hostname; a failed probe is never read as no path; a resource with no public name or address has nothing to probe. |
 | req-aydlette-vdr-aws-batch | [GRIFT Batches](#grift-batches) | Implemented | Stable identities across runs, every edge anchored in its batch, observations stamped with time and observer. |
 | req-aydlette-vdr-aws-coverage | [AWS Coverage](#aws-coverage) | Implemented | `aydlette-aws-coverage`: tags by resource type, and which AWS sources are on and read. |
 | req-aydlette-vdr-aws-findings | [AWS Finding Sources](#aws-finding-sources) | In Development | Security Hub, GuardDuty and Access Analyzer findings converted into the findings the method reads, Inspector findings through aws_core's projection, and GuardDuty's detected threats as observed exploitation; resource criticality still to come. |
@@ -58,7 +58,7 @@ A resource declares itself with tags set in the same Terraform or CloudFormation
 
 #### From the paper
 
-- **REQ-IRV-1**: Every inventory component MUST declare exposure_intent as public-edge, public-backed or internal, with a one-sentence rationale. There is no default.
+- **REQ-IRV-1**: Every inventory component MUST declare exposure_intent as public-edge, public-backed or internal, with a one-sentence rationale, on the component, on its template, or through a published default for its type. A component with no declaration MUST be evaluated by observed reachability, MUST be IRV when no observer covers it, and MUST be queued.
 - **REQ-IRV-7**: A resource created from a template MUST carry the template’s identifier and MUST inherit its exposure intent, classification and flows. A resource with neither a template identifier nor an exact match MUST be unresolved.
 - **REQ-PAI-3**: Every component MUST declare its data classification (public, internal, or one or both of PII and CUI), and SHOULD declare its criticality (critical, high, moderate or low) and its agency scope (none, one or many). A missing data classification MUST fail G5. A missing criticality MUST be treated as critical, and a missing scope as many agencies. A component that holds PII or CUI MUST be rated critical. Each declaration MUST name who classified its data and who judged its criticality. A missing name MUST be published as not recorded.
 
@@ -205,14 +205,17 @@ Status: `Implemented`
 
 For every resource with an internet endpoint the probe opens a TLS connection to its hostname (SNI set, so a result behind a shared edge is attributed to its hostname) and sends one `GET /`. Any HTTP response is a path; S3's `AccessDenied`, a disabled execute-api endpoint's 403, an unresolvable name or a refused connection is no path; anything else is no answer, and the component stays unobserved. An S3 redirect is followed once to the bucket's region. It tests reachability, not trust, and never sends credentials.
 
+A resource with no public name or address has nothing to connect to, and that is its outside-in answer: no path. The method needs it, because a component nothing declares is not reachable only when both observers cover it and find no path (REQ-IRV-1, T91), and a resource with no endpoint could otherwise never be covered from outside. The answer is given only where aws_core's facts show there is none: a type reached only through the AWS API (`NO_PUBLIC_ENDPOINT`), a Lambda function with no function URL, and an EC2 instance with no public IPv4 or IPv6 address. It rests on aws_core's read and on no probe, so it is dated by that read. A resource of any other type without a target gets no answer.
+
 #### From the paper
 
 - **REQ-IRV-3** (beyond CR26): Inside-out collection MUST run against live state with read-only credentials on every deploy, before publication, and on a governed schedule between deploys of at least once a day. Outside-in probing MUST run at least once a day and never less often than the rules require machine-based verification. Neither MAY weaken a resource.
 - **REQ-IRV-11**: Each outside-in result MUST record whether its probe was allowlisted. Results behind a shared edge MUST be attributed by hostname or server name.
+- **REQ-IRV-1**: Every inventory component MUST declare exposure_intent as public-edge, public-backed or internal, with a one-sentence rationale, on the component, on its template, or through a published default for its type. A component with no declaration MUST be evaluated by observed reachability, MUST be IRV when no observer covers it, and MUST be queued.
 
 #### Implementation
 
-`outside_in.py` (pure; the probe is injectable); `collectors/outside_in/`.
+`outside_in.py` (pure; the probe is injectable; `nothing_to_probe`); `collectors/outside_in/`.
 
 #### Acceptance Criteria
 
@@ -224,6 +227,7 @@ For every resource with an internet endpoint the probe opens a TLS connection to
 | req-aydlette-vdr-aws-outside-in-4 | Allowlisting is recorded | Implemented | T42: An outside-in probe runs from an allowlisted address. Then: The result is marked allowlisted. | `test_outside_in_batch_is_keyed_apart_from_inside_out_and_records_allowlisting`, `test_allowlisted_comes_from_the_environment` |
 | req-aydlette-vdr-aws-outside-in-5 | An S3 redirect is followed once, never a path | Implemented |  | `test_an_s3_redirect_is_followed_once_and_never_read_as_a_path` |
 | req-aydlette-vdr-aws-outside-in-6 | REST APIs, stages, domain names and public instances are targets | Implemented | REQ-IRV-3: a REST API is probed at `<id>.execute-api.<region>.amazonaws.com`, a stage at its own path, a custom domain name at its name, and an EC2 instance at its public IP. An instance refusing 443 gets no answer, since its open ports may be others. | `test_rest_apis_stages_domain_names_and_public_instances_are_targets` |
+| req-aydlette-vdr-aws-outside-in-7 | Nothing to probe is no path | Implemented | REQ-IRV-1, T91: a resource of an API-only type, a Lambda function with no function URL and an EC2 instance with no public address each get an outside-in "no path" whose evidence says there is no public name or address, dated by aws_core's read. An instance with only an IPv6 address, and a type whose endpoints the probe does not know, get no answer. | `test_a_resource_with_no_public_name_or_address_has_nothing_to_probe_and_that_is_no_path` |
 
 ### GRIFT Batches
 ----

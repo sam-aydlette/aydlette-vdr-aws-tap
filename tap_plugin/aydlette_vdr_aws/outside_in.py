@@ -29,6 +29,11 @@ Endpoints come from aws_core's facts:
 | Cognito user pool with a domain | `<domain>.auth.<region>.amazoncognito.com`, path `/login` |
 | ALB / ELB | its DNS name |
 | S3 bucket | the path-style URL `s3.amazonaws.com/<bucket>/`, then the bucket's region if S3 redirects |
+
+A resource with no public name or address has nothing to probe, and that is the outside-in answer for it: no path
+(`nothing_to_probe`). It is given only where aws_core's facts show there is none: a type reached only through the AWS
+API, a Lambda function with no function URL, and an EC2 instance with no public address. It is dated by when aws_core
+read the resource, because it rests on that read and on no probe. Every other resource without a target gets no answer.
 """
 
 from __future__ import annotations
@@ -40,12 +45,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-from .observe import AWS, Edge, Found, Resource
+from .observe import AWS, NO_PUBLIC_ENDPOINT, Edge, Found, Resource
 
 TIMEOUT_SECONDS = 10.0
 MAX_BODY = 512
 #: Set to "true" when the probe's source address is on an allowlist of the system it probes (REQ-IRV-11).
 ALLOWLISTED_ENV = "AYDLETTE_VDR_PROBE_ALLOWLISTED"
+#: The method of an answer that rests on aws_core's facts and on no probe: there is no name or address to connect to.
+NOTHING_TO_PROBE = "outside-in-nothing-to-probe"
 
 
 @dataclass(frozen=True)
@@ -137,6 +144,25 @@ def targets(resources: list[Resource], edges: list[Edge]) -> list[Target]:
     return out
 
 
+def nothing_to_probe(r: Resource) -> str | None:
+    """Why a resource with no target has no public name or address to connect to, or None when that cannot be said."""
+    t, f, cfg = r.entity_type, r.fields, r.configuration or {}
+    if t in NO_PUBLIC_ENDPOINT:
+        return "no public name or address: reached only through the AWS API"
+    if t == AWS + "lambda":
+        return "no public name or address: the function has no function URL"
+    if t == AWS + "ec2_instance":
+        ipv6 = [
+            a
+            for ni in cfg.get("NetworkInterfaces") or []
+            if isinstance(ni, dict)
+            for a in ni.get("Ipv6Addresses") or []
+        ]
+        if not (f.get("public_ip") or cfg.get("PublicIpAddress") or ipv6):
+            return "no public name or address: the instance has no public IP address"
+    return None
+
+
 def probe(target: Target, timeout: float = TIMEOUT_SECONDS) -> Reply:
     """One TLS connection and one GET. Never raises."""
     try:
@@ -222,7 +248,8 @@ def observe_all(
     """One outside-in answer per resource with an endpoint, and the resources left unanswered.
 
     A resource answers "path" when any of its hostnames does, "no path" when every hostname answered no; a resource with
-    any unanswered hostname and no path stays unanswered.
+    any unanswered hostname and no path stays unanswered. A resource with no endpoint at all answers "no path" where
+    `nothing_to_probe` can say there is nothing to connect to.
     """
     per: dict[str, list[tuple[Target, Reply, bool | None]]] = {}
     for t in targets(resources, edges):
@@ -244,4 +271,9 @@ def observe_all(
             found.append(Found(eid, "internet-path", False, "outside-in-probe", evidence))
         else:
             unanswered.append(f"{eid}: {evidence}")
+    for r in resources:
+        why = None if r.entity_id in per else nothing_to_probe(r)
+        if why:
+            when = {"observed_at": r.observed_at.isoformat()} if r.observed_at else {}
+            found.append(Found(r.entity_id, "internet-path", False, NOTHING_TO_PROBE, why, extra=when))
     return found, unanswered

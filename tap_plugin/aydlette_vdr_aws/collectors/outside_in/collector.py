@@ -59,9 +59,11 @@ class AwsOutsideInCollector(CollectorBase):
             ctx.submit_grift(doc)
         for item in unanswered:
             report.warn(_SITE_UNANSWERED, "PROBE_UNANSWERED", f"No answer, left unobserved: {item}")
+        nothing = sum(f.method == outside_in.NOTHING_TO_PROBE for f in found)
         paths = sum(f.path_found for f in found)
         summary = (
-            f"{len(found)} endpoints answered ({paths} reachable, {len(found) - paths} not); "
+            f"{len(found) - nothing} endpoints answered ({paths} reachable, {len(found) - nothing - paths} not); "
+            f"{nothing} resources have no public name or address to probe; "
             f"{len(unanswered)} unanswered (unobserved, G7); probe allowlisted: {allow}."
         )
         report.set_summary(summary)

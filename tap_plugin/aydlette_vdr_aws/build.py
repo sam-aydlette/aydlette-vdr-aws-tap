@@ -258,7 +258,8 @@ OUTSIDE_IN_BATCH_SOURCE = "plugins.aydlette_vdr_aws.collectors.outside_in"
 def build_outside_in(
     resources: list[observe.Resource], found: list[observe.Found], now: datetime, *, allowlisted: bool
 ) -> dict[str, Any]:
-    """The outside-in run's GRIFT batch: one observation per answered resource, keyed apart from inside-out's."""
+    """The outside-in run's GRIFT batch: one observation per answered resource, keyed apart from inside-out's. A probe
+    is dated by the run; an answer that states its own time (nothing to probe: aws_core's read) keeps it."""
     by_id = {r.entity_id: r for r in resources}
     stamp = now.isoformat()
     nodes: list[dict[str, Any]] = []
@@ -270,7 +271,8 @@ def build_outside_in(
             "entity": {"ref": f"o{len(nodes)}", "entity_type": OBSERVATION, "dimensions": dict(DIMS),
                        "name": f"outside-in internet-path {key['observation_key']}"[:255]},
             "node": {**key, "observer": "outside-in", "kind": "internet-path", "path_found": f.path_found,
-                     "observed_at": stamp, "allowlisted": allowlisted, "method": f.method, "evidence": f.evidence},
+                     "observed_at": str(f.extra.get("observed_at") or stamp), "allowlisted": allowlisted,
+                     "method": f.method, "evidence": f.evidence},
         })  # fmt: skip
         edges.append({
             "entity": {"ref": f"e{len(edges)}", "entity_type": "edge", "name": "OBSERVES_COMPONENT__aydlette_vdr",

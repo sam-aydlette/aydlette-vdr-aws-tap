@@ -107,7 +107,28 @@ def test_any_hostname_answering_is_a_path_and_failures_stay_unanswered():
     assert by["bucket"].path_found is False
     assert by["stage"].path_found and by["api"].path_found
     assert [u.split(":")[0] for u in unanswered] == ["pool"]
-    assert "table" not in by
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-outside-in-7")
+def test_a_resource_with_no_public_name_or_address_has_nothing_to_probe_and_that_is_no_path():
+    read = datetime(2026, 11, 17, 6, tzinfo=UTC)
+    quiet = Resource("quiet", AWS + "lambda", "quiet", "arn:aws:lambda:us-east-2:1:function:quiet", {}, {}, None, read)
+    private = R("ec2_instance", "private", fields={"public_ip": None})
+    v6 = R("ec2_instance", "v6", cfg={"NetworkInterfaces": [{"Ipv6Addresses": [{"Ipv6Address": "2001:db8::1"}]}]})
+    rds = R("rds_instance", "db")  # a type whose endpoints the probe does not know: no answer, never "no path"
+    found, unanswered = outside_in.observe_all([*SITE, quiet, private, v6, rds], EDGES, prober=fake({}))
+    by = {f.target: f for f in found}
+    for eid in ("table", "quiet", "private"):  # API-only type, no function URL, no public address
+        assert by[eid].path_found is False and by[eid].method == outside_in.NOTHING_TO_PROBE
+        assert by[eid].evidence.startswith("no public name or address")
+    assert "v6" not in by and "db" not in by and not unanswered
+    assert by["fn"].path_found and by["fn"].method == "outside-in-probe"  # a function with a URL is probed
+    # It rests on aws_core's read, so it is as old as that read; a probe is dated by the run.
+    run = datetime(2026, 11, 18, tzinfo=UTC)
+    nodes = {n["node"]["observation_key"].split("|")[0]: n["node"]
+             for n in build.build_outside_in([*SITE, quiet], found, run, allowlisted=False)["batches"][0]["nodes"]}  # fmt: skip
+    assert nodes[quiet.arn]["observed_at"] == read.isoformat()
+    assert nodes[SITE[0].arn]["observed_at"] == run.isoformat()
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-outside-in-4")
