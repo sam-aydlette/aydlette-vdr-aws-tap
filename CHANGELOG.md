@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
-Follows aydlette_vdr as it tracks the paper's 2026-12-16 revision. No migration.
+Follows aydlette_vdr 0.5.0 as it tracks the paper's 2026-12-16 revision. Requires TAP 0.7.0 or later, aydlette_vdr
+0.5.0, aws_core 0.10.4, compliance_core 0.9.2 and computing_core 0.13.0. No migration.
 
 - The outside-in observer answers "no path" for a resource with no public name or address to connect to (method
   `outside-in-nothing-to-probe`). It answers only where aws_core's facts show there is none: a type reached only
@@ -12,6 +13,7 @@ Follows aydlette_vdr as it tracks the paper's 2026-12-16 revision. No migration.
 - With that answer, a resource nothing declares can be cleared by both observers, which the method now requires before
   it rates such a resource not reachable (REQ-IRV-1; T91).
 - The probe's run summary counts these answers apart from the endpoints it probed.
+- The CI record installs aydlette_vdr from its `v0.5.0` tag.
 
 ## 0.4.0
 
