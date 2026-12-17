@@ -45,7 +45,7 @@ Set these in the same Terraform or CloudFormation that creates the resource (`ta
 | `MissionCritical` | `true`, `false` | older flag, read only without `MissionCriticality` (below) |
 | `AgencyScope` | `none`, `one`, `many` (`single`, `multi` read as `one`, `many`) | agency scope; missing is read as many |
 | `DataClassifiedBy` | a role | who classified the data; missing is published as not recorded |
-| `CriticalityJudgedBy` | a role | who judged criticality; until it is recorded, the tier may be inherited along access |
+| `CriticalityJudgedBy` | a role | who judged criticality; until it is recorded, a tier raised by what the resource can act on is queued |
 | `Component` | an inventory or template id | one declaration shared by every resource with the same value (REQ-IRV-7) |
 | `ReceivesFrom` | space-separated `sender:flags` | the declared flows into this component and what each carries (REQ-IRV-8, REQ-PAI-5) |
 | `FlowMetadataReason` | one sentence | why this component's `metadata` flows carry no data flags |
@@ -147,6 +147,12 @@ default endpoint), and a name that does not resolve or a refused connection. Any
 network, an unfollowed redirect) is no answer. The component stays unobserved and G7 shows it. A broken network never
 lowers a rating. Set `AYDLETTE_VDR_PROBE_ALLOWLISTED=true` when the probe's address is allowlisted by the system it
 probes, so its "path" results are flagged (REQ-IRV-11).
+
+A resource with no public name or address has nothing to probe, and that is its outside-in answer: no path (method
+`outside-in-nothing-to-probe`). It is given only where aws_core's facts show there is none: a type reached only through
+the AWS API, a Lambda function with no function URL, and an EC2 instance with no public IPv4 or IPv6 address. It is
+dated by when aws_core read the resource, so it goes stale with the sweep. The method needs it to rate a resource
+nothing declares: such a resource is not reachable only when both observers cleared it (REQ-IRV-1).
 
 Not covered here: flow telemetry such as VPC Flow Logs, and Network Access Analyzer findings, which aws_core stores only as raw JSON today.
 
