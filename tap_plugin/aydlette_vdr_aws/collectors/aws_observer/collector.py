@@ -46,6 +46,8 @@ EDGE_TYPES = (
     "AUTHENTICATES_VIA_USER_POOL__aws_core",
     "ASSUMES_ROLE__aws_core",
     "ATTACHES_POLICY__aws_core",
+    "MEMBER_OF_IAM_GROUP__aws_core",
+    "HOLDS_INLINE_POLICY__aws_core",
 )
 
 _SITE_STARTED = "a1f0"
@@ -176,6 +178,59 @@ def load_earlier_access(*, db_alias: str = "default") -> dict[str, str]:
     return {k: str(e) for k, e in rel.filter(source=SOURCE, kind="access").values_list("observation_key", "entity_id")}
 
 
+def load_repositories(*, db_alias: str = "default") -> dict[str, observe.Resource]:
+    """The GitHub repositories on the grid whose code scanning and Dependabot alerts were both read, by lower-case full
+    name; none when github_core is not installed. One whose alerts were not read is left out: naming it as a holder
+    would let its silence pass for a clean answer."""
+    if not apps.is_installed("tap_plugin.github_core"):
+        return {}
+    model: Any = apps.get_app_config("github_core").get_model("GithubRepository")
+    rows = read_scope.node_relation(read_scope.DEFAULT_SCOPE, model, db_alias=db_alias).filter(
+        code_scanning_observability="observed", dependabot_observability="observed"
+    )
+    found = {str(r.entity_id): r.full_name for r in rows}
+    read = Entity.objects.using(db_alias).filter(pk__in=found).values_list("pk", "last_observed_at", "updated_at")
+    return {
+        found[str(pk)].lower(): observe.Resource(
+            entity_id=str(pk), entity_type=model.ENTITY_TYPE, name=found[str(pk)], arn=None, fields={},
+            configuration={}, tags=None, observed_at=seen or written,
+        )
+        for pk, seen, written in read
+    }  # fmt: skip
+
+
+INLINE_POLICIES = "HOLDS_INLINE_POLICY__aws_core"
+AWS_CORE_COLLECTOR = "aws_core:boto3"
+
+
+def load_inline_listed(*, db_alias: str = "default") -> frozenset[str]:
+    """The users, roles and groups whose inline policies aws_core listed to the end, by entity id.
+
+    A principal with no inline policy and one whose listing failed look alike on the grid, so the answer is read from
+    the completeness statement aws_core's run records on its lifecycle batch: one surface per principal for
+    `HOLDS_INLINE_POLICY`, counted when TAP derived it `reconcilable` (authorized, read to the end, admitted and
+    committed). Only the last run of each run configuration is read, one per account. A last run that recorded no
+    statement, or no surface for a principal, leaves that principal unread: an older run's answer is not carried over."""
+    from tap_cares.services import LIFECYCLE_BATCH_SOURCE
+
+    from tap_grid.completeness import completeness_of
+    from tap_grid.models import Batch
+
+    batches: Any = Batch.objects  # django-stubs sees the BaseModel manager, without the batch fields
+    runs = batches.using(db_alias).filter(
+        source=LIFECYCLE_BATCH_SOURCE, metadata__collector__registry_key=AWS_CORE_COLLECTOR
+    )
+    last: dict[str, Any] = {}
+    for batch in runs.order_by("started_at"):
+        last[str((batch.metadata.get("run_configuration") or {}).get("entity_id"))] = batch
+    return frozenset(
+        str(surface["subject"])
+        for batch in last.values()
+        for surface in (completeness_of(batch) or {}).get("surfaces", [])
+        if surface.get("edge_type") == INLINE_POLICIES and surface.get("reconcilable") is True
+    )
+
+
 class AwsObserverCollector(CollectorBase):
     """Turns aws_core's facts into the method's declarations and inside-out observations."""
 
@@ -203,6 +258,8 @@ class AwsObserverCollector(CollectorBase):
         doc, counts = build_document(
             resources, edges, datetime.now(UTC), earlier_access=load_earlier_access(),
             analyzer=observe.analyzer_paths(*analysed) + observe.analyzer_clear(resources, *load_analyzers(), *analysed),
+            inline_listed=load_inline_listed(),
+            repositories=load_repositories(),
         )  # fmt: skip
         doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
         ctx.submit_grift(doc)
@@ -212,7 +269,8 @@ class AwsObserverCollector(CollectorBase):
             f"Access Analyzer: {counts.get('analyzer_paths', 0)} public, {counts.get('analyzer_no_path', 0)} not public, "
             f"{counts.get('analyzer_clear', 0)} with no finding; "
             f"{counts.get('access_holders', 0)} access holders, {counts.get('access_no_holder', 0)} policies nobody holds, "
-            f"{counts.get('access_withheld', 0)} roles and policies withheld (identity policies not collected), "
+            f"{counts.get('access_withheld', 0)} roles and policies withheld "
+            f"({len(counts.get('access_unread', []))} principals whose permissions were not all read), "
             f"{counts.get('access_retired', 0)} earlier access answers deleted; "
             f"{counts.get('declared_flows', 0)} declared flows ({counts.get('flows_unresolved_sender', 0)} ReceivesFrom senders "
             f"not found); {counts.get('declared_but_no_rule', 0)} declared resources no rule covers (unobserved, G7)."

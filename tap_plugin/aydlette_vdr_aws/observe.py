@@ -45,16 +45,24 @@ authorization is not read), or when only AWS services invoke it: a scheduled fun
 no ingress rule speaks to. A function's resource policy is read with the other resource policies.
 
 Access (kind ``access``): who holds access to an IAM role or a customer-managed policy, for a check whose precondition
-is a credential (`access_holders`). **Withheld today:** aws_core does not collect identity-policy documents, inline
-policies or group membership (aws-core-tap#358), so the holders below can be too few and no access answer is emitted
-(IDENTITY_POLICIES_COLLECTED). The resolution is kept for when it does. One observation per holder, the holder as its source; a policy attached to nothing
-gets one observation with no holder. Only a complete answer is emitted. A role is resolved when every principal its trust
-policy names is on the grid: a user or role named by ARN, or a service whose resources aws_core shows assuming the role
-(`ASSUMES_ROLE`) from a type that edge covers. A role that trusts an identity provider, an account, a wildcard, a
-`NotPrincipal`, a service with no such resource on the grid (every service-linked role), or a role that is itself
-unresolved, gets nothing, so its findings stay LEV. A policy is resolved when its attachments (`ATTACHES_POLICY`) match
-its AttachmentCount and none is a group: aws_core does not model group membership. Holders are closed over: whoever
-holds a role that holds a policy holds the policy. Conditions in a trust policy are not read, which can only add holders.
+is a credential (`access_holders`). A holder can change the target or act through it; reading it is not holding it. One
+observation per holder, the holder as its source; a policy nobody holds gets one observation with no holder. A role is
+held by every principal its trust policy names: a user or role named by ARN, or a service whose resources aws_core shows
+assuming the role (`ASSUMES_ROLE`) from a type that edge covers. A policy is held by the users, roles and groups it is
+attached to (`ATTACHES_POLICY`), and a group by its members (`MEMBER_OF_IAM_GROUP`). A role, user, group or policy is
+also held by every user, role or group one of whose identity policies (an attached customer-managed policy or an inline
+policy) allows an IAM or STS action that changes it or acts through it (`identity_grant`). Holders are closed over: whoever
+holds a holder holds what it holds. Conditions, Deny statements, permissions boundaries and service control policies
+are not read, which can only add holders.
+
+Only a complete answer is emitted. No access answer at all is given while any user's, role's or group's permissions
+were not all read (`access_unread`): its attached policies not read, a policy it carries that is AWS-managed (aws_core
+collects no AWS-managed document) or has no document, its inline policies not listed to the end or one without a
+document, or a group whose members were not all read. That is the case on an aws_core before 0.11.1, which collects
+none of these. With everything read, a target still gets nothing, so its findings stay LEV, when its trust policy names
+an identity provider, an account, a wildcard, a `NotPrincipal` or a service with no such resource on the grid (every
+service-linked role), when a holder on the way is such a role, or when a policy's attachments do not match its
+AttachmentCount.
 
 What this observer does not see (an outside-in probe, flow telemetry, or Network Access Analyzer findings) is the job
 of other observers.
@@ -65,8 +73,10 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from types import MappingProxyType
 from typing import Any
 from urllib.parse import unquote
 
@@ -502,7 +512,11 @@ SERVICE_HOLDERS: dict[str, str] = {
     "codepipeline.amazonaws.com": AWS + "codepipeline_pipeline",
     "codebuild.amazonaws.com": AWS + "codebuild_project",
 }
-_PRINCIPALS = (AWS + "iam_user", AWS + "iam_role")
+_USER, _ROLE, _GROUP = AWS + "iam_user", AWS + "iam_role", AWS + "iam_group"
+_POLICY, _INLINE = AWS + "iam_policy", AWS + "iam_inline_policy"
+_PRINCIPALS = (_USER, _ROLE)
+#: What can carry an identity policy, and so what `ATTACHES_POLICY` and `HOLDS_INLINE_POLICY` start at.
+_CARRIERS = (_USER, _ROLE, _GROUP)
 
 
 def _as_list(value: Any) -> list[Any]:
@@ -519,10 +533,43 @@ def _trust_document(cfg: dict[str, Any]) -> dict[str, Any] | None:
     return doc if isinstance(doc, dict) and doc.get("Statement") is not None else None
 
 
+GITHUB_ISSUER = "token.actions.githubusercontent.com"
+#: The condition operators that fail when the claim is absent or different. The IfExists and ForAllValues forms pass
+#: when it is absent, so they limit nothing.
+_LIMITS = ("stringequals", "stringequalsignorecase", "stringlike")
+
+
+def trusted_repositories(provider: Any, statement: dict[str, Any]) -> frozenset[str]:
+    """The GitHub repositories (`owner/name`, lower case) a trust statement limits GitHub's identity provider to, or
+    none when it does not name them.
+
+    Only the token's `sub` (`repo:owner/name:...`) and `repository` claims name the repository the workflow runs in.
+    `job_workflow_ref` names where the workflow file lives, and another repository can call it. Every value has to name
+    a repository in full: one wildcard in the name and the statement names nobody. The conditions of a statement all
+    have to hold, so one that limits it is enough."""
+    if not isinstance(provider, str) or provider.rsplit("oidc-provider/", 1)[-1] != GITHUB_ISSUER:
+        return frozenset()
+    conditions = statement.get("Condition")
+    for operator, claims in conditions.items() if isinstance(conditions, dict) else ():
+        if operator.lower() not in _LIMITS or not isinstance(claims, dict):
+            continue
+        for key, values in claims.items():
+            claim = {f"{GITHUB_ISSUER}:sub": r"repo:([^/:*?$]+/[^/:*?$]+):.*",
+                     f"{GITHUB_ISSUER}:repository": r"([^/:*?$]+/[^/:*?$]+)"}.get(key.lower())  # fmt: skip
+            named = [re.fullmatch(claim, str(v), re.S) for v in _as_list(values)] if claim else []
+            if named and all(named):
+                return frozenset(m.group(1).lower() for m in named if m)
+    return frozenset()
+
+
 def _role_trust(
-    role: Resource, by_arn: dict[str, Resource], assumers: dict[str, list[Resource]]
+    role: Resource,
+    by_arn: dict[str, Resource],
+    assumers: dict[str, list[Resource]],
+    repositories: Mapping[str, Resource] = MappingProxyType({}),
 ) -> tuple[set[str], str] | str:
-    """The principals a role's trust policy lets assume it, as entity ids with the evidence, or why it cannot be said."""
+    """The principals a role's trust policy lets assume it, as entity ids with the evidence, or why it cannot be said.
+    `repositories` is the GitHub repositories on the grid whose alerts were read, by lower-case full name."""
     doc = _trust_document(role.configuration or {})
     if doc is None:
         return "trust policy not read"
@@ -547,16 +594,17 @@ def _role_trust(
                         return f"it trusts {value}, and nothing on the grid assumes it through that service"
                     holders.update(a.entity_id for a in users)
                     named.extend(a.name for a in users)
+                elif kind == "Federated" and (repos := trusted_repositories(value, st)):
+                    for repo in sorted(repos):
+                        if repo not in repositories:
+                            return (
+                                f"it trusts the GitHub repository {repo}, which is not on the grid with its alerts read"
+                            )
+                        holders.add(repositories[repo].entity_id)
+                        named.append(f"the GitHub repository {repo}")
                 else:
                     return f"it trusts {kind} {value}, which is not a principal on the grid"
     return holders, f"trust policy names {', '.join(sorted(set(named))) or 'nobody'}"
-
-
-#: Whether aws_core collects identity-policy documents, inline policies and group membership. Until it does
-#: (unified-systems-com/aws-core-tap#358), a holder list read from trust policies and attachments alone can be too short:
-#: an identity policy can grant sts:AssumeRole, iam:PassRole or an escalation action to someone else. So no access answer
-#: is emitted, and every credential precondition stays unresolved, which the method reads as LEV (REQ-LEV-11).
-IDENTITY_POLICIES_COLLECTED = False
 
 
 #: The analyzer finding type that speaks to who outside the account a policy admits. Unused-access findings do not.
@@ -663,72 +711,348 @@ def analyzer_clear(
     return out
 
 
-def access_holders(resources: list[Resource], edges: list[Edge]) -> list[Found]:
-    """Access observations, or none while identity policies are not collected (IDENTITY_POLICIES_COLLECTED)."""
-    return trust_and_attachment_holders(resources, edges) if IDENTITY_POLICIES_COLLECTED else []
+#: The action-name prefixes that only read, per service whose actions take an IAM role, user, group or policy as their
+#: resource.
+READ_ONLY_ACTIONS: dict[str, tuple[str, ...]] = {
+    "iam": ("get", "list", "generate", "simulate"),
+    "sts": ("get", "decode"),
+}
+
+#: The IAM and STS actions that change or act through each kind of target, from AWS's Service Authorization Reference
+#: (servicereference.us-east-1.amazonaws.com, iam and sts v1.5, read 2026-12-17). An action that only creates the target
+#: is not here: it cannot touch one that exists.
+ACTS_ON: dict[str, frozenset[str]] = {
+    kind: frozenset(names.lower().split())
+    for kind, names in {
+        "role": """
+            iam:AttachRolePolicy iam:DeleteRole iam:DeleteRolePermissionsBoundary iam:DeleteRolePolicy
+            iam:DeleteServiceLinkedRole iam:DetachRolePolicy iam:PassRole iam:PutRolePermissionsBoundary
+            iam:PutRolePolicy iam:TagRole iam:UntagRole iam:UpdateAssumeRolePolicy iam:UpdateRole
+            iam:UpdateRoleDescription sts:AssumeRole sts:AssumeRoleWithSAML sts:AssumeRoleWithWebIdentity
+            sts:SetContext sts:SetSourceIdentity sts:TagSession
+        """,
+        "user": """
+            iam:AttachUserPolicy iam:ChangePassword iam:CreateAccessKey iam:CreateLoginProfile
+            iam:CreateServiceSpecificCredential iam:DeactivateMFADevice iam:DeleteAccessKey
+            iam:DeleteLoginProfile iam:DeleteSSHPublicKey iam:DeleteServiceSpecificCredential
+            iam:DeleteSigningCertificate iam:DeleteUser iam:DeleteUserPermissionsBoundary
+            iam:DeleteUserPolicy iam:DetachUserPolicy iam:EnableMFADevice iam:PutUserPermissionsBoundary
+            iam:PutUserPolicy iam:ResetServiceSpecificCredential iam:ResyncMFADevice iam:TagUser
+            iam:UntagUser iam:UpdateAccessKey iam:UpdateLoginProfile iam:UpdateSSHPublicKey
+            iam:UpdateServiceSpecificCredential iam:UpdateSigningCertificate iam:UpdateUser
+            iam:UploadSSHPublicKey iam:UploadSigningCertificate
+        """,
+        "group": """
+            iam:AddUserToGroup iam:AttachGroupPolicy iam:DeleteGroup iam:DeleteGroupPolicy
+            iam:DetachGroupPolicy iam:PutGroupPolicy iam:RemoveUserFromGroup iam:UpdateGroup
+        """,
+        "policy": """
+            iam:CreatePolicyVersion iam:DeletePolicy iam:DeletePolicyVersion iam:SetDefaultPolicyVersion
+            iam:TagPolicy iam:UntagPolicy
+        """,
+    }.items()
+}
+
+#: The same reference's other actions that are not read-only. They act on something else, or on the account as a whole
+#: (iam:UpdateAccountPasswordPolicy). They are listed so that an action in neither table is known to be new, and is read
+#: as acting on every kind.
+ACTS_ELSEWHERE = frozenset(
+    """
+    iam:AcceptDelegationRequest iam:AddClientIDToOpenIDConnectProvider iam:AddRoleToInstanceProfile
+    iam:AssociateDelegationRequest iam:AssociateWorkloadIdentityTemplate iam:CreateAccountAlias
+    iam:CreateDelegationRequest iam:CreateGroup iam:CreateInstanceProfile iam:CreateOpenIDConnectProvider
+    iam:CreatePolicy iam:CreateRole iam:CreateSAMLProvider iam:CreateServiceLinkedRole iam:CreateUser
+    iam:CreateVirtualMFADevice iam:CreateWorkloadIdentityProvider iam:CreateWorkloadIdentityProviderOutboundSigner
+    iam:CreateWorkloadIdentityTemplate iam:DeleteAccountAlias iam:DeleteAccountPasswordPolicy
+    iam:DeleteCloudFrontPublicKey iam:DeleteInstanceProfile iam:DeleteOpenIDConnectProvider iam:DeleteSAMLProvider
+    iam:DeleteServerCertificate iam:DeleteVirtualMFADevice iam:DeleteWorkloadIdentityProvider
+    iam:DeleteWorkloadIdentityProviderOutboundSigner iam:DeleteWorkloadIdentityProviderResourcePolicy
+    iam:DeleteWorkloadIdentityTemplate iam:DeleteWorkloadIdentityTemplateAttestationPolicy
+    iam:DisableOrganizationLevelResources iam:DisableOrganizationsRootCredentialsManagement
+    iam:DisableOrganizationsRootSessions iam:DisableOutboundWebIdentityFederation
+    iam:DisableWorkloadIdentityProviderOutboundSigner iam:DisassociateWorkloadIdentityTemplate
+    iam:EnableOrganizationLevelResources iam:EnableOrganizationsRootCredentialsManagement
+    iam:EnableOrganizationsRootSessions iam:EnableOutboundWebIdentityFederation
+    iam:EnableWorkloadIdentityProviderOutboundSigner iam:PassWorkloadIdentityTemplate iam:PutAccountProperties
+    iam:PutWorkloadIdentityProviderResourcePolicy iam:PutWorkloadIdentityTemplateAttestationPolicy
+    iam:RejectDelegationRequest iam:RemoveClientIDFromOpenIDConnectProvider iam:RemoveRoleFromInstanceProfile
+    iam:SendDelegationToken iam:SetSTSRegionalEndpointStatus iam:SetSecurityTokenServicePreferences
+    iam:TagInstanceProfile iam:TagMFADevice iam:TagOpenIDConnectProvider iam:TagSAMLProvider
+    iam:TagServerCertificate iam:TagWorkloadIdentityProvider iam:TagWorkloadIdentityTemplate
+    iam:UntagInstanceProfile iam:UntagMFADevice iam:UntagOpenIDConnectProvider iam:UntagSAMLProvider
+    iam:UntagServerCertificate iam:UntagWorkloadIdentityProvider iam:UntagWorkloadIdentityTemplate
+    iam:UpdateAccountEmailAddress iam:UpdateAccountName iam:UpdateAccountPasswordPolicy
+    iam:UpdateCloudFrontPublicKey iam:UpdateDelegationRequest iam:UpdateOpenIDConnectProvider
+    iam:UpdateOpenIDConnectProviderThumbprint iam:UpdateSAMLProvider iam:UpdateServerCertificate
+    iam:UpdateWorkloadIdentityProviderOutboundSigner iam:UploadCloudFrontPublicKey iam:UploadServerCertificate
+    sts:AssumeRoot sts:IssueWorkloadIdentityContext sts:SetWebIdentityTokenScope sts:TagGetWebIdentityToken
+    """.lower().split()
+)
+
+#: Attaching a policy to a principal is acting through the policy. The statement's Resource is the principal, so the
+#: policy itself is never what it names.
+ATTACHES = frozenset({"iam:attachuserpolicy", "iam:attachrolepolicy", "iam:attachgrouppolicy"})
+
+#: The ARN marker of an AWS-managed policy. It is the same in every account and aws_core collects no document for it.
+AWS_MANAGED = ":iam::aws:policy/"
 
 
-def trust_and_attachment_holders(resources: list[Resource], edges: list[Edge]) -> list[Found]:
-    """Access observations for IAM roles and customer-managed policies, or none for one that cannot be resolved (above)."""
+def _wild(pattern: str) -> re.Pattern[str]:
+    """An IAM pattern as a regex: `*` is any run, `?` one character, and a policy variable (`${...}`) any run, because
+    its value is not known here and matching more can only add holders."""
+    pattern = re.sub(r"\$\{[^}]*\}", "*", pattern)
+    return re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern) + r"\Z", re.S)
+
+
+def _names(action: str, known: frozenset[str]) -> bool:
+    """Whether an action pattern names one of the known actions."""
+    pattern = _wild(action.lower())
+    return any(pattern.match(a) for a in known)
+
+
+def _acts(action: str, kind: str) -> bool:
+    """Whether an action pattern can change a target of this kind or act through it. One that names no action in either
+    table, and is not read-only, is read as acting: it may be newer than they are."""
+    service, colon, name = action.lower().partition(":")
+    if not colon:
+        return True
+    if _names(action, ACTS_ON[kind]) or (kind == "policy" and _names(action, ATTACHES)):
+        return True
+    if _names(action, ACTS_ELSEWHERE | frozenset().union(*ACTS_ON.values())):
+        return False
+    literal = re.split(r"[*?]", name, maxsplit=1)[0]  # what every action the pattern names starts with
+    return any(_wild(service).match(svc) and not literal.startswith(reads) for svc, reads in READ_ONLY_ACTIONS.items())
+
+
+def _reaches(resource: Any, arn: str, *, attaching: bool) -> bool:
+    """Whether a statement's resource covers `arn`, or, for an attach action, can be a principal to attach it to."""
+    if not isinstance(resource, str) or _wild(resource).match(arn):
+        return True
+    parts = resource.split(":")
+    return attaching and (len(parts) < 3 or bool(_wild(parts[2]).match("iam")))
+
+
+def identity_grant(doc: dict[str, Any], arn: str) -> str | None:
+    """The first statement of an identity policy that lets whoever carries it change `arn` or act through it, or None.
+
+    A statement grants when its Effect is Allow, one of its actions acts on the kind of thing `arn` is (`ACTS_ON`), and
+    one of its resources matches. An attach action acts on a policy whichever principal its resource names.
+    `NotAction`, `NotResource`, a statement with no action or no resource, and a value that is not a string are all read
+    as granting: each is the reading that adds a holder. Conditions are not read, and neither is a Deny, for the same
+    reason."""
+    kind = arn.split(":", 5)[-1].split("/", 1)[0]
+    for i, st in enumerate(_as_list(doc.get("Statement") or [])):
+        if not isinstance(st, dict) or st.get("Effect") != "Allow":
+            continue
+        acting = [st.get("Action")] if "NotAction" in st else _as_list(st.get("Action"))
+        for action in acting:
+            if isinstance(action, str) and not _acts(action, kind):
+                continue
+            attaching = kind == "policy" and isinstance(action, str) and _names(action, ATTACHES)
+            if "Resource" in st and "NotResource" not in st:
+                if not any(_reaches(r, arn, attaching=attaching) for r in _as_list(st["Resource"])):
+                    continue
+            said = "everything but its NotAction" if "NotAction" in st else str(action)
+            return f"statement {st.get('Sid') or i + 1} allows {said}"
+    return None
+
+
+def _principal_arn(r: Resource) -> str:
+    return str(r.configuration.get("Arn") or r.arn or "")
+
+
+@dataclass
+class _Identity:
+    """The IAM facts the access rules read, indexed once."""
+
+    by_id: dict[str, Resource]
+    #: A user's, role's or group's own identity policy documents, each with the policy's name.
+    documents: dict[str, list[tuple[str, dict[str, Any]]]]
+    #: Why a user's, role's or group's permissions, or a group's members, were not all read.
+    unread: dict[str, str]
+    assumers: dict[str, list[Resource]]
+    attached: dict[str, list[Resource | None]]
+    members: dict[str, list[str]]
+
+
+def _identity(resources: list[Resource], edges: list[Edge], inline_listed: frozenset[str]) -> _Identity:
     by_id = {r.entity_id: r for r in resources}
-    by_arn = {
-        str(r.configuration.get("Arn") or r.arn): r
-        for r in resources
-        if r.entity_type in _PRINCIPALS and (r.configuration.get("Arn") or r.arn)
-    }
+    policies = {str(r.fields.get("policy_arn") or r.arn): r for r in resources if r.entity_type == _POLICY}
     assumers: dict[str, list[Resource]] = defaultdict(list)
     attached: dict[str, list[Resource | None]] = defaultdict(list)
+    members: dict[str, list[str]] = defaultdict(list)
+    inline: dict[str, list[Resource]] = defaultdict(list)
     for e in edges:
         if e.edge_type == "ASSUMES_ROLE__aws_core" and e.source in by_id:
             assumers[e.target].append(by_id[e.source])
         if e.edge_type == "ATTACHES_POLICY__aws_core":
             attached[e.target].append(by_id.get(e.source))
+        if e.edge_type == "MEMBER_OF_IAM_GROUP__aws_core":
+            members[e.target].append(e.source)
+        if e.edge_type == "HOLDS_INLINE_POLICY__aws_core" and e.target in by_id:
+            inline[e.source].append(by_id[e.target])
+    documents: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    unread: dict[str, str] = {}
 
-    direct: dict[str, tuple[set[str], str] | str] = {
-        r.entity_id: _role_trust(r, by_arn, assumers) for r in resources if r.entity_type == AWS + "iam_role"
-    }
+    def why(r: Resource, reason: str) -> None:
+        unread.setdefault(r.entity_id, reason)
 
-    def closure(start: set[str]) -> set[str] | None:
-        """Every principal that can reach `start` by assuming roles, or None when a role on the way is unresolved."""
-        out, todo = set(start), list(start)
+    for r in resources:
+        if r.entity_type not in _CARRIERS:
+            continue
+        docs = documents.setdefault(r.entity_id, [])
+        arns = r.fields.get("attached_policy_arns")
+        if not isinstance(arns, list):
+            why(r, "its attached policies were not read")
+        for arn in arns if isinstance(arns, list) else []:
+            policy = policies.get(str(arn))
+            doc = policy.fields.get("policy_document") if policy else None
+            if isinstance(doc, dict):
+                docs.append((policy.name if policy else str(arn), doc))
+            elif AWS_MANAGED in str(arn):
+                why(
+                    r,
+                    f"it carries the AWS-managed policy {str(arn).rsplit('/', 1)[-1]}, whose document is not collected",
+                )
+            elif policy is None:
+                why(r, f"it carries {arn}, which is not on the grid")
+            else:
+                why(r, f"the document of its policy {policy.name} was not read")
+        if r.entity_id not in inline_listed:
+            why(r, "its inline policies were not listed to the end")
+        for held in inline.get(r.entity_id, []):
+            doc = held.fields.get("policy_document")
+            if isinstance(doc, dict):
+                docs.append((held.name, doc))
+            else:
+                why(r, f"the document of its inline policy {held.name} was not read")
+        if r.entity_type == _GROUP:
+            read = r.configuration.get("_member_read")
+            if not isinstance(read, dict) or read.get("status") != "complete":
+                why(r, "its members were not all read")
+    return _Identity(by_id, documents, unread, assumers, attached, members)
+
+
+def access_unread(
+    resources: list[Resource], edges: list[Edge], inline_listed: frozenset[str] = frozenset()
+) -> list[str]:
+    """Why no access answer is given: each user, role and group whose permissions, or whose members, were not all read.
+
+    One unread principal withholds every answer, because what it was not read to hold could be any role or policy.
+    `inline_listed` is the entity ids of the principals whose inline policies aws_core listed to the end; the grid's
+    nodes cannot say that themselves, since a principal with no inline policy and one whose listing failed look alike."""
+    identity = _identity(resources, edges, inline_listed)
+    return sorted(
+        f"{identity.by_id[eid].entity_type.removeprefix(AWS + 'iam_')} {identity.by_id[eid].name}: {reason}"
+        for eid, reason in identity.unread.items()
+    )
+
+
+def access_holders(
+    resources: list[Resource],
+    edges: list[Edge],
+    inline_listed: frozenset[str] = frozenset(),
+    repositories: Mapping[str, Resource] = MappingProxyType({}),
+) -> list[Found]:
+    """Access observations, or none while a principal's permissions were not all read (`access_unread`)."""
+    if access_unread(resources, edges, inline_listed):
+        return []
+    return resolved_holders(resources, edges, inline_listed, repositories)
+
+
+def resolved_holders(
+    resources: list[Resource],
+    edges: list[Edge],
+    inline_listed: frozenset[str] = frozenset(),
+    repositories: Mapping[str, Resource] = MappingProxyType({}),
+) -> list[Found]:
+    """Access observations for IAM roles and customer-managed policies, or none for one that cannot be resolved (above).
+
+    It reads the documents that are there and does not ask whether all were read; `access_holders` asks that first."""
+    identity = _identity(resources, edges, inline_listed)
+    by_id = identity.by_id
+    by_arn = {_principal_arn(r): r for r in resources if r.entity_type in _PRINCIPALS and _principal_arn(r)}
+    any_document = any(identity.documents.values())
+
+    #: For each role, user, group and policy: who holds it directly, each with the fact that says so; None when that
+    #: cannot be said. `basis` is the same facts as one sentence per target.
+    direct: dict[str, dict[str, str] | None] = {}
+    basis: dict[str, str] = {}
+    for r in resources:
+        holders: dict[str, str] = {}
+        if r.entity_type == _ROLE:
+            trust = _role_trust(r, by_arn, identity.assumers, repositories)
+            if isinstance(trust, str):
+                direct[r.entity_id] = None
+                continue
+            holders = dict.fromkeys(trust[0], trust[1])
+            said = [trust[1]]
+        elif r.entity_type == _POLICY:
+            count = r.configuration.get("AttachmentCount")
+            carriers = identity.attached.get(r.entity_id, [])
+            if not isinstance(count, int) or count != len(carriers):
+                direct[r.entity_id] = None  # attachments not all on the grid: no answer
+                continue
+            if any(c is None or c.entity_type not in _CARRIERS for c in carriers):
+                direct[r.entity_id] = None  # attached to something that was not loaded
+                continue
+            names = ", ".join(sorted(c.name for c in carriers if c is not None))
+            said = [f"attached to {names}" if names else "attached to nothing"]
+            holders = {c.entity_id: said[0] for c in carriers if c is not None}
+        elif r.entity_type == _GROUP:
+            said = []
+            holders = dict.fromkeys(identity.members.get(r.entity_id, []), f"a member of {r.name}")
+        elif r.entity_type == _USER:
+            said = []
+        else:
+            continue
+        arn = _principal_arn(r)
+        if not arn and any_document:
+            direct[r.entity_id] = None  # no ARN to match the identity policies against
+            continue
+        for carrier, documents in sorted(identity.documents.items()):
+            if carrier == r.entity_id:
+                continue
+            for name, doc in documents:
+                grant = identity_grant(doc, arn)
+                if grant:
+                    fact = f"{by_id[carrier].name}'s policy {name}, {grant}"
+                    holders.setdefault(carrier, fact)
+                    said.append(fact)
+                    break
+        direct[r.entity_id] = holders
+        basis[r.entity_id] = "; ".join(said)
+
+    def closure(start: str) -> set[str] | None:
+        """Everything that holds `start`, directly or through what it holds, or None when a holder on the way is unresolved."""
+        out: set[str] = set()
+        todo = [start]
         while todo:
-            rid = todo.pop()
-            if rid not in direct:
-                continue  # a user, or a service resource: it holds, nobody holds it in turn
-            answer = direct[rid]
-            if isinstance(answer, str):
+            eid = todo.pop()
+            if eid not in direct:
+                continue  # a service's resource or a repository: it holds, and who can change it is not read
+            answer = direct[eid]
+            if answer is None:
                 return None
-            for h in answer[0] - out:
+            for h in answer.keys() - out:
                 out.add(h)
                 todo.append(h)
         return out
 
     found: list[Found] = []
-    for rid, answer in sorted(direct.items()):
-        if isinstance(answer, str):
+    for r in sorted(resources, key=lambda r: (r.entity_type != _ROLE, r.entity_id)):
+        if r.entity_type not in (_ROLE, _POLICY):
             continue
-        holders = closure({rid})
-        if holders is None:
+        holders_of = closure(r.entity_id)
+        if holders_of is None:
             continue
-        holders.discard(rid)
-        for h in sorted(holders):
-            found.append(Found(rid, "access", True, "iam-role-trust", answer[1], source=h))
-    for r in resources:
-        if r.entity_type != AWS + "iam_policy":
-            continue
-        count = r.configuration.get("AttachmentCount")
-        principals = attached.get(r.entity_id, [])
-        if not isinstance(count, int) or count != len(principals):
-            continue  # attachments not all on the grid: no answer
-        if any(p is None or p.entity_type not in _PRINCIPALS for p in principals):
-            continue  # a group, or a principal not loaded: its members are not known
-        holders = closure({p.entity_id for p in principals if p is not None})
-        if holders is None:
-            continue
-        if not holders:
-            found.append(Found(r.entity_id, "access", False, "iam-policy-attachments", "attached to nothing"))
-            continue
-        names = ", ".join(sorted(p.name for p in principals if p is not None))
-        for h in sorted(holders):
-            found.append(Found(r.entity_id, "access", True, "iam-policy-attachments", f"attached to {names}", source=h))
+        # A group acts only through its members, who are in the closure already.
+        actors = sorted(
+            h for h in holders_of if h != r.entity_id and (h not in by_id or by_id[h].entity_type != _GROUP)
+        )
+        method = "iam-role-trust" if r.entity_type == _ROLE else "iam-policy-attachments"
+        if not actors and r.entity_type == _POLICY:
+            found.append(Found(r.entity_id, "access", False, method, basis[r.entity_id]))
+        for h in actors:
+            found.append(Found(r.entity_id, "access", True, method, basis[r.entity_id], source=h))
     return found

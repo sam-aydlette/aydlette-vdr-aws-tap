@@ -1,6 +1,6 @@
 manifest_version = "0"
 plugin_version = "0.5.0"
-requires_tap = ">=0.7.0"  # the CARES dimension key is tap.cares (tap 0663242)
+requires_tap = ">=0.7.1"  # the floor of aws_core 0.11.1, whose IAM policy documents the access rules read
 slug = "aydlette_vdr_aws"
 name = "Aydlette VDR AWS"
 description = "The AWS adapter for the vulnerability-evidence method: declarations from resource tags, inside-out reachability and flow observations, and Security Hub control findings, derived from aws_core's nodes."
@@ -27,4 +27,4 @@ status = "compatible"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in: depends_on closure + self, offline, credential-free."
-sha256 = "f1fab092d6c39e496052918967403eb92d0d19c882c8934da90a795f042608f1"
+sha256 = "5cc371e1f0467d75e7e609ebfb2e5811e02586b70302334d109946504a263ca1"

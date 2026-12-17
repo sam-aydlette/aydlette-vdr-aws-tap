@@ -334,7 +334,7 @@ def role(eid, *statements):
 
 def holders(resources, edges):
     out: dict[str, set] = {}
-    for f in observe.trust_and_attachment_holders(resources, edges):
+    for f in observe.resolved_holders(resources, edges):
         assert f.kind == "access"
         out.setdefault(f.target, set())
         if f.source:
@@ -366,6 +366,54 @@ def test_a_role_whose_holders_are_not_all_on_the_grid_gets_no_answer():
         R("lambda", "fn"),
     ]
     assert holders(resources, [Edge("ASSUMES_ROLE__aws_core", "fn", "mixed")]) == {}
+
+
+GITHUB = "token.actions.githubusercontent.com"
+PROVIDER = f"arn:aws:iam::111122223333:oidc-provider/{GITHUB}"
+
+
+def federated(condition, provider=PROVIDER):
+    return {**allow({"Federated": provider}), "Action": "sts:AssumeRoleWithWebIdentity", "Condition": condition}
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-12")
+def test_a_trust_statement_names_a_repository_only_when_it_limits_the_provider_to_it():
+    def named(condition, provider=PROVIDER):
+        return set(observe.trusted_repositories(provider, federated(condition)))
+
+    sub, repository = f"{GITHUB}:sub", f"{GITHUB}:repository"
+    assert named({"StringLike": {sub: "repo:Org/App:environment:prod"}}) == {"org/app"}
+    assert named({"StringLike": {sub: ["repo:org/app:pull_request", "repo:org/app:ref:refs/heads/*"]}}) == {"org/app"}
+    assert named({"StringEquals": {sub: ["repo:org/app:pull_request", "repo:org/lib:pull_request"]}}) == {
+        "org/app", "org/lib"}  # fmt: skip
+    assert named({"StringEquals": {f"{GITHUB}:aud": "sts.amazonaws.com", repository: "org/app"}}) == {"org/app"}
+    for condition in (
+        None, {}, {"StringEquals": {f"{GITHUB}:aud": "sts.amazonaws.com"}},
+        {"StringLike": {sub: "repo:org/*:ref:refs/heads/main"}}, {"StringLike": {sub: "repo:org/app*"}},
+        {"StringLike": {sub: ["repo:org/app:pull_request", "repo:org/*"]}}, {"StringLike": {sub: []}},
+        {"StringNotLike": {sub: "repo:org/app:*"}}, {"StringEqualsIfExists": {sub: "repo:org/app:pull_request"}},
+        {"ForAllValues:StringLike": {sub: "repo:org/app:*"}},
+        # The workflow's file is in org/app; the repository that calls it is not named.
+        {"StringEquals": {f"{GITHUB}:job_workflow_ref": "org/app/.github/workflows/d.yml@refs/heads/main"}},
+    ):  # fmt: skip
+        assert named(condition) == set(), condition
+    assert named({"StringLike": {sub: "repo:org/app:*"}}, "arn:aws:iam::111122223333:oidc-provider/gitlab.com") == set()
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-12")
+def test_a_repository_whose_alerts_were_read_holds_the_role_that_trusts_it_and_what_the_role_holds():
+    deploy = role("deploy", federated({"StringLike": {f"{GITHUB}:sub": "repo:Org/App:environment:prod"}}))
+    behind = role("behind", allow({"AWS": "arn:aws:iam::111122223333:role/deploy"}))
+    resources = [deploy, behind, policy("p", 1)]
+    edges = [Edge("ATTACHES_POLICY__aws_core", "deploy", "p")]
+    repo = {"org/app": R("github_repository", "repo")}
+    found = observe.resolved_holders(resources, edges, repositories=repo)
+    got = {(f.target, f.source) for f in found}
+    assert got == {("deploy", "repo"), ("behind", "deploy"), ("behind", "repo"), ("p", "deploy"), ("p", "repo")}
+    assert {f.evidence for f in found if f.target == "deploy"} == {"trust policy names the GitHub repository org/app"}
+    # Off the grid, or on it with its alerts not read (the collector leaves it out): no answer for any of them.
+    assert holders(resources, edges) == {}
+    assert observe.resolved_holders(resources, edges, repositories={"org/other": repo["org/app"]}) == []
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-access-3")
@@ -400,6 +448,176 @@ def test_a_policy_is_held_by_what_it_is_attached_to_and_by_whoever_holds_that():
         "p-role": {"exec", "fn"},
         "p-user": {"dev"},
         "p-none": set(),  # attached to nothing: one observation with no holder
+        "p-group": set(),  # attached to a group nobody is in: the same
     }
-    (nobody,) = [f for f in observe.trust_and_attachment_holders(resources, edges) if f.target == "p-none"]
-    assert not nobody.path_found and nobody.source is None
+    (nobody,) = [f for f in observe.resolved_holders(resources, edges) if f.target == "p-none"]
+    assert not nobody.path_found and nobody.source is None and nobody.evidence == "attached to nothing"
+
+
+ACCT = "arn:aws:iam::111122223333"
+ATTACHES, MEMBER, INLINE = "ATTACHES_POLICY__aws_core", "MEMBER_OF_IAM_GROUP__aws_core", "HOLDS_INLINE_POLICY__aws_core"
+
+
+def grant(action, resource="*", **over):
+    return {"Effect": "Allow", "Action": action, "Resource": resource, **over}
+
+
+def pdoc(*statements):
+    return {"Version": "2012-10-17", "Statement": list(statements)}
+
+
+def principal(kind, eid, attached=(), cfg=None):
+    """A user, role or group whose attached policies were read. A role trusts nobody unless `cfg` says otherwise."""
+    cfg = cfg if cfg is not None else (trust() if kind == "role" else {"_member_read": {"status": "complete"}})
+    return R(f"iam_{kind}", eid, fields={"attached_policy_arns": list(attached)}, cfg=cfg, arn=f"{ACCT}:{kind}/{eid}")
+
+
+def managed(eid, count, *statements):
+    arn = f"{ACCT}:policy/{eid}"
+    return R("iam_policy", eid, fields={"policy_arn": arn, "policy_document": pdoc(*statements)},
+             cfg={"AttachmentCount": count}, arn=arn)  # fmt: skip
+
+
+def inline(eid, *statements):
+    return R("iam_inline_policy", eid, fields={"policy_document": pdoc(*statements)})
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-8")
+def test_a_policy_attached_to_a_group_is_held_by_the_groups_members():
+    dev, ops, p = principal("user", "dev"), principal("group", "ops"), policy("p-group", 1)
+    edges = [Edge(ATTACHES, "ops", "p-group"), Edge(MEMBER, "dev", "ops")]
+    assert holders([dev, ops, p], edges) == {"p-group": {"dev"}}  # the group itself is never named as a holder
+    assert holders([dev, ops, p], edges[:1]) == {"p-group": set()}
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-9")
+def test_an_identity_policy_grants_when_it_allows_an_action_that_acts_on_the_kind_of_target_it_names():
+    target = f"{ACCT}:role/exec"
+
+    def grants(*statements):
+        return observe.identity_grant(pdoc(*statements), target)
+
+    acting = ("sts:AssumeRole", "iam:PassRole", "iam:PutRolePolicy", "iam:*", "*", "IAM:Update*", "iam:G*",
+              ["s3:GetObject", "iam:AttachRolePolicy"])  # fmt: skip
+    reading = ("iam:GetRole", "iam:List*", "iam:Get*", "iam:GenerateCredentialReport", "iam:SimulatePrincipalPolicy",
+               "sts:GetCallerIdentity", "sts:DecodeAuthorizationMessage", "s3:*", "logs:PutLogEvents",
+               ["iam:ListRoles", "ec2:*"],
+               # These change something, and not an existing role: the account, a user, a policy, a role yet to exist.
+               "iam:UpdateAccountPasswordPolicy", "iam:CreateServiceLinkedRole", "iam:CreateRole", "iam:CreateAccessKey",
+               "iam:RemoveUserFromGroup", "iam:CreatePolicyVersion", "iam:*AccessKey*", "iam:TagOpenIDConnectProvider",
+               )  # fmt: skip
+    assert all(grants(grant(a)) for a in acting)
+    assert not any(grants(grant(a)) for a in reading)
+    # The resource has to match: `*` any run, `?` one character, a policy variable anything.
+    for resource in (target, f"{ACCT}:role/ex*", "arn:aws:iam::*:role/e?ec", ["arn:aws:s3:::b", target],
+                     f"{ACCT}:role/${{aws:username}}"):  # fmt: skip
+        assert grants(grant("iam:PassRole", resource)), resource
+    for resource in (f"{ACCT}:role/other", f"{ACCT}:role/exec-2", f"{ACCT}:role/exe", "arn:aws:s3:::*"):
+        assert not grants(grant("iam:PassRole", resource)), resource
+    # Each kind of target has its own actions.
+    kinds = {
+        "user/dev": "iam:CreateAccessKey",
+        "group/ops": "iam:AddUserToGroup",
+        "policy/p": "iam:CreatePolicyVersion",
+    }
+    for name, action in kinds.items():
+        for other in kinds:
+            assert bool(observe.identity_grant(pdoc(grant(action)), f"{ACCT}:{other}")) == (other == name)
+    # Attaching a policy is acting through it, and the resource is the principal it is attached to.
+    for resource, held in ((f"{ACCT}:role/any", True), ("*", True), ("arn:aws:s3:::b", False)):
+        assert bool(observe.identity_grant(pdoc(grant("iam:AttachRolePolicy", resource)), f"{ACCT}:policy/p")) == held
+    # An action the tables do not know is newer than they are, and is read as acting.
+    assert grants(grant("iam:ReplaceRoleEntirely")) and grants(grant("sts:BecomeRole"))
+    # What is not evaluated is read the way that adds a holder; a Deny never grants.
+    assert grants({"Effect": "Allow", "NotAction": "iam:*", "Resource": "*"})
+    assert grants({"Effect": "Allow", "Action": "iam:PassRole", "NotResource": target})
+    assert grants({"Effect": "Allow", "Resource": "*"}) and grants({"Effect": "Allow", "Action": "iam:PassRole"})
+    assert grants(grant("iam:PassRole", Condition={"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}}))
+    assert not grants({"Effect": "Deny", "Action": "*", "Resource": "*"})
+    # The evidence names the statement, by Sid or by position, and the action.
+    assert grants(grant("iam:GetRole"), grant("iam:PassRole", Sid="Pass")) == "statement Pass allows iam:PassRole"
+    assert observe.identity_grant({"Statement": grant("sts:AssumeRole")}, target) == "statement 1 allows sts:AssumeRole"
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-10")
+def test_whoever_an_identity_policy_lets_act_on_a_target_holds_it_and_holders_are_closed_over_that():
+    fn = R("lambda", "fn")
+    deployer = principal(
+        "role", "deployer", [f"{ACCT}:policy/pass"], cfg=trust(allow({"Service": "lambda.amazonaws.com"}))
+    )
+    target = principal("role", "target")  # its trust policy names nobody
+    reader = principal("role", "reader", [f"{ACCT}:policy/look"], cfg=trust(allow({"AWS": f"{ACCT}:user/dev"})))
+    dev, admin, svc = principal("user", "dev"), principal("user", "admin"), principal("user", "svc")
+    ops = principal("group", "ops")
+    keyed = principal("role", "keyed", cfg=trust(allow({"AWS": f"{ACCT}:user/svc"})))
+    resources = [
+        fn, deployer, target, reader, dev, admin, svc, ops, keyed,
+        managed("pass", 1, grant("iam:PassRole", f"{ACCT}:role/target")),
+        managed("look", 1, grant(["iam:Get*", "iam:List*"])),
+        inline("ops-edit", grant("iam:CreatePolicyVersion", f"{ACCT}:policy/look")),
+        inline("admin-keys", grant("iam:CreateAccessKey", f"{ACCT}:user/svc")),
+    ]  # fmt: skip
+    edges = [
+        Edge("ASSUMES_ROLE__aws_core", "fn", "deployer"), Edge(ATTACHES, "deployer", "pass"),
+        Edge(ATTACHES, "reader", "look"), Edge(INLINE, "ops", "ops-edit"), Edge(INLINE, "admin", "admin-keys"),
+        Edge(MEMBER, "dev", "ops"),
+    ]  # fmt: skip
+    assert holders(resources, edges) == {
+        "deployer": {"fn"},
+        "target": {"deployer", "fn"},  # the deployer may pass the role, and the function holds the deployer
+        "reader": {"dev"},  # read-only on everything makes the reader a holder of nothing
+        "keyed": {"svc", "admin"},  # admin can make svc's access keys, so it holds what svc holds
+        "pass": {"deployer", "fn"},
+        "look": {"reader", "dev"},  # attached to the reader; and dev, twice over: its group can rewrite the policy
+    }
+    by_target = {f.target: f for f in observe.resolved_holders(resources, edges)}
+    assert by_target["target"].evidence == (
+        "trust policy names nobody; deployer's policy pass, statement 1 allows iam:PassRole"
+    )
+    assert "ops's policy ops-edit, statement 1 allows iam:CreatePolicyVersion" in by_target["look"].evidence
+
+
+def read_account():
+    """A function's role with one customer-managed policy and one inline policy, a user in a group: all of it read."""
+    fn = R("lambda", "fn")
+    role_ = principal("role", "exec", [f"{ACCT}:policy/p"], cfg=trust(allow({"Service": "lambda.amazonaws.com"})))
+    resources = [fn, role_, principal("user", "dev"), principal("group", "ops"), managed("p", 1, grant("s3:GetObject")),
+                 inline("exec-inline", grant("logs:PutLogEvents"))]  # fmt: skip
+    edges = [Edge("ASSUMES_ROLE__aws_core", "fn", "exec"), Edge(ATTACHES, "exec", "p"), Edge(INLINE, "exec", "exec-inline"),
+             Edge(MEMBER, "dev", "ops")]  # fmt: skip
+    return resources, edges, frozenset({"exec", "dev", "ops"})
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-7")
+def test_no_access_answer_is_given_while_a_principals_permissions_were_not_all_read():
+    from dataclasses import replace
+
+    resources, edges, listed = read_account()
+    assert observe.access_unread(resources, edges, listed) == []
+    assert {(f.target, f.source) for f in observe.access_holders(resources, edges, listed)} == {
+        ("exec", "fn"), ("p", "exec"), ("p", "fn")}  # fmt: skip
+
+    def change(eid, **over):
+        return [replace(r, **over) if r.entity_id == eid else r for r in resources]
+
+    aws_managed = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+    cases = {
+        "role exec: its attached policies were not read": (change("exec", fields={}), edges, listed),
+        "user dev: it carries the AWS-managed policy ReadOnlyAccess, whose document is not collected": (
+            change("dev", fields={"attached_policy_arns": [aws_managed]}), edges, listed),
+        f"group ops: it carries {ACCT}:policy/gone, which is not on the grid": (
+            change("ops", fields={"attached_policy_arns": [f"{ACCT}:policy/gone"]}), edges, listed),
+        "role exec: the document of its policy p was not read": (
+            change("p", fields={"policy_arn": f"{ACCT}:policy/p", "policy_document": None}), edges, listed),
+        "role exec: the document of its inline policy exec-inline was not read": (
+            change("exec-inline", fields={"policy_document": None}), edges, listed),
+        "user dev: its inline policies were not listed to the end": (resources, edges, listed - {"dev"}),
+        "group ops: its members were not all read": (
+            change("ops", configuration={"_member_read": {"status": "partial"}}), edges, listed),
+    }  # fmt: skip
+    for reason, (changed, changed_edges, changed_listed) in cases.items():
+        assert observe.access_unread(changed, changed_edges, changed_listed) == [reason]
+        assert observe.access_holders(changed, changed_edges, changed_listed) == [], reason
+    # An aws_core that collects none of it (before 0.11.1) names every principal.
+    bare = [replace(r, fields={}, configuration={}) for r in resources if r.entity_type != AWS + "iam_inline_policy"]
+    assert len(observe.access_unread(bare, edges[:2])) == 3 and observe.access_holders(bare, edges[:2]) == []

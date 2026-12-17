@@ -121,12 +121,21 @@ precondition is a credential: the finding is LEV if any holder has an open LEV f
 | Resource | Holders | Rule |
 |---|---|---|
 | IAM role | every principal its trust policy names: a user or role by ARN, or the resources aws_core shows assuming it through a trusted service | iam-role-trust |
-| Customer-managed policy | the users and roles it is attached to, and whoever holds those roles; one observation with no holder when it is attached to nothing | iam-policy-attachments |
+| Customer-managed policy | the users, roles and groups it is attached to, a group standing for its members; one observation with no holder when nobody holds it | iam-policy-attachments |
 
-Only a complete answer is emitted. A role that trusts an identity provider (a GitHub OIDC role, for example), an
-account, a wildcard, or a service with no assuming resource on the grid (every service-linked role) gets no observation,
-and neither does a policy attached to a group or one whose attachments on the grid do not match its AttachmentCount. A
-finding on such a role or policy stays LEV. Holders from S3, KMS and DynamoDB resource policies are not read.
+Both are also held by every user, role or group whose own identity policies, attached or inline, allow an action that
+changes the role or policy or acts through it (`iam:PassRole`, `iam:CreatePolicyVersion`), and by whoever holds a holder.
+Conditions and Deny statements are not read, which can only add holders.
+
+Only a complete answer is emitted, and this needs aws_core 0.11.1 or later. While any user's, role's or group's
+permissions were not all read, no role or policy gets an answer, and the run names each one and the reason. An
+AWS-managed policy is such a reason: aws_core does not collect its document, and every service-linked role carries one.
+A role GitHub Actions can assume is held by the repository its trust policy names, when github_core (optional) has put
+that repository on the grid with its code scanning and Dependabot alerts read. Who can change the repository is not read.
+A role that trusts any other identity provider, or a repository that is not there, an account, a wildcard, or a service with no
+assuming resource on the grid gets no observation, and neither does anything it holds, or a policy whose attachments on
+the grid do not match its AttachmentCount. A finding on such a role or policy stays LEV. Holders from S3, KMS and
+DynamoDB resource policies are not read.
 
 ## 3. Observe: outside-in
 

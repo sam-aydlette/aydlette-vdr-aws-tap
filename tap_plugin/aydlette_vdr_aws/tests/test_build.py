@@ -139,14 +139,14 @@ def test_unauth_ingress_observations_are_built_for_the_api_and_the_function_it_i
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-access-5")
-def test_access_observations_are_keyed_by_target_and_holder(monkeypatch):
-    monkeypatch.setattr(build.observe, "IDENTITY_POLICIES_COLLECTED", True)  # as once aws_core collects them
+def test_access_observations_are_keyed_by_target_and_holder():
     fn = R("lambda", "fn")
-    exec_role = R("iam_role", "exec", cfg={"AssumeRolePolicyDocument": {"Statement": [
+    exec_role = R("iam_role", "exec", fields={"attached_policy_arns": []}, cfg={"AssumeRolePolicyDocument": {"Statement": [
         {"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}]}})  # fmt: skip
     unused = R("iam_policy", "unused", cfg={"AttachmentCount": 0})
     edges = [Edge("ASSUMES_ROLE__aws_core", "fn", "exec")]
-    doc, counts = build.build_document([fn, exec_role, unused], edges, NOW)
+    listed = frozenset({"exec"})  # the role's permissions were all read: nothing attached, its inline policies listed
+    doc, counts = build.build_document([fn, exec_role, unused], edges, NOW, inline_listed=listed)
     obs = {
         n["node"]["observation_key"]: n["node"]
         for n in nodes_of(doc, build.OBSERVATION)
@@ -157,10 +157,34 @@ def test_access_observations_are_keyed_by_target_and_holder(monkeypatch):
     senders = edges_of(doc, "OBSERVES_SENDER__aydlette_vdr")
     assert [e["to_entity_id"] for e in senders] == ["fn"]
     assert (counts["access_holders"], counts["access_no_holder"]) == (1, 1)
-    again, _ = build.build_document([fn, exec_role, unused], edges, datetime(2026, 11, 19, tzinfo=UTC))
+    assert not counts.get("access_withheld") and counts["access_unread"] == []
+    again, _ = build.build_document(
+        [fn, exec_role, unused], edges, datetime(2026, 11, 19, tzinfo=UTC), inline_listed=listed
+    )
     assert {
         n["node"]["observation_key"] for n in nodes_of(again, build.OBSERVATION) if n["node"]["kind"] == "access"
     } == set(obs)
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-13")
+def test_every_access_observation_on_a_target_is_as_old_as_its_oldest_holder():
+    from dataclasses import replace
+    from datetime import timedelta
+
+    claim = {"StringLike": {"token.actions.githubusercontent.com:sub": "repo:org/app:*"}}
+    deploy = R("iam_role", "deploy", fields={"attached_policy_arns": []}, cfg={"AssumeRolePolicyDocument": {"Statement": [
+        {"Effect": "Allow", "Principal": {"Federated": "token.actions.githubusercontent.com"}, "Condition": claim,
+         "Action": "sts:AssumeRoleWithWebIdentity"}]}})  # fmt: skip
+    held = R("iam_policy", "held", cfg={"AttachmentCount": 1})
+    old = NOW - timedelta(hours=20)
+    repo = replace(R("github_repository", "repo"), observed_at=old)  # GitHub was read long before AWS
+    doc, counts = build.build_document(
+        [replace(r, observed_at=NOW) for r in (deploy, held)], [Edge("ATTACHES_POLICY__aws_core", "deploy", "held")],
+        NOW, inline_listed=frozenset({"deploy"}), repositories={"org/app": repo},
+    )  # fmt: skip
+    dated = [n["node"]["observed_at"] for n in nodes_of(doc, build.OBSERVATION) if n["node"]["kind"] == "access"]
+    # The role's own observation on the policy too: left newer, it would outlive the repository's and read as complete.
+    assert dated == [old.isoformat()] * 3 and counts["access_holders"] == 3
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-batch-4")
@@ -180,13 +204,15 @@ def test_an_observation_is_dated_by_when_aws_core_read_its_resources():
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-access-7")
-def test_access_answers_are_withheld_while_identity_policies_are_not_collected():
+def test_the_run_says_how_many_access_answers_are_withheld_and_why():
     exec_role = R("iam_role", "exec", cfg={"AssumeRolePolicyDocument": {"Statement": [
         {"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}]}})  # fmt: skip
     policy = R("iam_policy", "unused", cfg={"AttachmentCount": 0})
-    doc, counts = build.build_document([exec_role, policy], [], NOW)
+    doc, counts = build.build_document([exec_role, policy], [], NOW)  # as an aws_core before 0.11.1 leaves it
     assert not [n for n in nodes_of(doc, build.OBSERVATION) if n["node"]["kind"] == "access"]
     assert counts["access_withheld"] == 2 and not counts.get("access_holders")
+    assert counts["access_unread"] == ["role exec: its attached policies were not read"]
+    assert doc["batches"][0]["batch_node"]["description_json"]["data"]["access_unread"] == counts["access_unread"]
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-access-7")

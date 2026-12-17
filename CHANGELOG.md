@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- Access holders read aws_core's identity policy data (aws_core 0.11.1, unified-systems-com/aws-core-tap#358). A
+  role, user, group or customer-managed policy is held by whoever an identity policy lets act on it: an attached
+  customer-managed policy or an inline policy that allows an action that changes it or acts through it, by AWS's own
+  list of which IAM and STS actions act on what. Whoever may attach policies holds every policy. A policy
+  attached to a group is held by the group's members. Holders are closed over all of these.
+- No access answer is given while any user's, role's or group's permissions were not all read, and the run names each
+  one with its reason. This replaces the fixed switch that withheld every answer.
+- The collector reads which principals' inline policies were listed to the end from the completeness statement of
+  aws_core's last run.
+- The CI record moves to aws_core 0.11.1 and the releases that run beside it.
+- Known limits. AWS-managed policy documents are not collected (unified-systems-com/aws-core-tap#364), so a principal
+  that carries one is unread. Every service-linked role carries one, so a live run still withholds every access answer
+  and every credential precondition stays LEV.
+- A role GitHub Actions can assume is held by the repository its trust policy names, when github_core has put that
+  repository on the grid with its code scanning and Dependabot alerts read. github_core is optional.
+- Every access observation on a target carries the oldest read among its holders, so they go stale together.
+- `requires_tap` is now 0.7.1, the floor of aws_core 0.11.1.
+
 ## 0.5.0
 
 Follows aydlette_vdr 0.5.0 as it tracks the paper's 2026-12-16 revision. Requires TAP 0.7.0 or later, aydlette_vdr

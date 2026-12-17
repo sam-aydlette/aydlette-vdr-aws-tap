@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime
+from types import MappingProxyType
 from typing import Any
 
 from . import observe, tags
@@ -36,10 +39,14 @@ def build_document(
     prefix: str = "",
     earlier_access: dict[str, str] | None = None,
     analyzer: list[observe.Found] | None = None,
+    inline_listed: frozenset[str] = frozenset(),
+    repositories: Mapping[str, observe.Resource] = MappingProxyType({}),
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The GRIFT batch and the run's counts. Pure apart from the inputs. `earlier_access` maps the observation key of
     each access observation an earlier run wrote to its entity id: one this run does not write again is deleted.
-    `analyzer` is IAM Access Analyzer's answers (`observe.analyzer_paths`), written beside the rules' own."""
+    `analyzer` is IAM Access Analyzer's answers (`observe.analyzer_paths`), written beside the rules' own.
+    `inline_listed` is the principals whose inline policies aws_core listed to the end (`observe.access_unread`).
+    `repositories` is the GitHub repositories on the grid whose alerts were read, by lower-case full name."""
     stamp = now.isoformat()
     nodes: list[dict[str, Any]] = []
     out_edges: list[dict[str, Any]] = []
@@ -193,18 +200,32 @@ def build_document(
         )
         counts["flows"] += 1
 
-    if not observe.IDENTITY_POLICIES_COLLECTED:
+    # No access answer while a principal's permissions were not all read: the run says how many roles and policies
+    # that leaves unanswered, and why.
+    access_unread = observe.access_unread(resources, edges, inline_listed)
+    if access_unread:
         counts["access_withheld"] = sum(
             1 for r in resources if r.entity_type in (observe.AWS + "iam_role", observe.AWS + "iam_policy")
         )
-    for found in observe.access_holders(resources, edges):
+    access = observe.access_holders(resources, edges, inline_listed, repositories)
+    # Every observation on a target carries the oldest read among all its holders: they go stale together. Were one
+    # holder's to age out first, the rest would read as the complete list.
+    read_by = {r.entity_id: r.observed_at for r in (*resources, *repositories.values())}
+    oldest: dict[str, datetime] = {}
+    for found in access:
+        for at in (read_by.get(found.target), read_by.get(found.source or "")):
+            if at is not None:
+                oldest[found.target] = min(at, oldest.get(found.target, at))
+    for found in access:
+        if found.target in oldest:
+            found = replace(found, extra={**found.extra, "observed_at": oldest[found.target].isoformat()})
         dst, holder = by_id.get(found.target), by_id.get(found.source or "")
         target_key = (dst.arn if dst else None) or found.target
         holder_key = ((holder.arn if holder else None) or found.source) if found.source else ""
         observation(found, f"{target_key}|access|{holder_key}")
         counts["access_holders" if found.path_found else "access_no_holder"] += 1
-    # An access answer an earlier run gave and this one does not is deleted, not left to age out: while identity policies
-    # are withheld, an old answer could still let a decided credential record clear a finding (REQ-LEV-11).
+    # An access answer an earlier run gave and this one does not is deleted, not left to age out: once answers are
+    # withheld, an old one could still let a decided credential record clear a finding (REQ-LEV-11).
     written = {n["node"]["observation_key"] for n in nodes if n["entity"]["entity_type"] == OBSERVATION}
     retired = [
         {"entity_id": eid, "entity_type": OBSERVATION, "reason": "the observer no longer gives this access answer"}
@@ -234,7 +255,7 @@ def build_document(
                     "(no AWS call).",
                     "description_json": {
                         "format": "tap.aydlette_vdr_aws.run-v0",
-                        "data": {**counts, "uncovered_declared_types": dict(uncovered)},
+                        "data": {**counts, "uncovered_declared_types": dict(uncovered), "access_unread": access_unread},
                     },
                 },
                 "nodes": nodes,
@@ -249,7 +270,7 @@ def build_document(
             "edges": [],
             "nodes": retired,
         }
-    return doc, {**counts, "uncovered_declared_types": dict(uncovered)}
+    return doc, {**counts, "uncovered_declared_types": dict(uncovered), "access_unread": access_unread}
 
 
 OUTSIDE_IN_BATCH_SOURCE = "plugins.aydlette_vdr_aws.collectors.outside_in"
