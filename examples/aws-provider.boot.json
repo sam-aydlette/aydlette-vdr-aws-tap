@@ -90,6 +90,15 @@
       "note": "inspector_compliance_findings: Inspector's CVE findings reach the method through aws_core with no other step. generate_credential_report stays false: it is aws_core's one state-changing call."
     },
     {
+      "entity_id": "01a28a17-42c3-71c8-b5cd-2b89ab0f4f1d",
+      "collector": "aydlette_vdr_aws:aws_observer",
+      "name": "Aydlette VDR AWS observer",
+      "description": "How your tags name the method's declaration fields. Empty: the tag schema's own names.",
+      "settings": {},
+      "enabled": true,
+      "note": "Map your own tag keys and values here (README, \"Your own tags\"), e.g. {\"tag_schema\": {\"keys\": {\"DataSensitivity\": \"data-classification\"}, \"values\": {\"DataSensitivity\": {\"Confidential\": \"pii\"}}}}. Exactly one configuration per grid."
+    },
+    {
       "entity_id": "01a2869d-d035-7359-acda-1cefc48a0d4a",
       "collector": "aydlette_vdr:vdr_evaluations",
       "name": "Aydlette VDR evaluations",

@@ -36,7 +36,7 @@ def build_document(
     resources: list[observe.Resource],
     edges: list[observe.Edge],
     now: datetime,
-    prefix: str = "",
+    schema: tags.TagSchema | None = None,
     earlier_access: dict[str, str] | None = None,
     analyzer: list[observe.Found] | None = None,
     inline_listed: frozenset[str] = frozenset(),
@@ -52,7 +52,9 @@ def build_document(
     edge an earlier run wrote: a tag or resource that is gone takes its declaration, flow or membership with it.
     `analyzer` is IAM Access Analyzer's answers (`observe.analyzer_paths`), written beside the rules' own.
     `inline_listed` is the principals whose inline policies aws_core listed to the end (`observe.access_unread`).
-    `repositories` is the GitHub repositories on the grid whose alerts were read, by lower-case full name."""
+    `repositories` is the GitHub repositories on the grid whose alerts were read, by lower-case full name. `schema` is
+    the provider's own tag names and values (`tags.TagSchema`); by default the tag schema's own."""
+    schema = schema or tags.TagSchema()
     stamp = now.isoformat()
     nodes: list[dict[str, Any]] = []
     out_edges: list[dict[str, Any]] = []
@@ -68,9 +70,11 @@ def build_document(
     groups: dict[str, list[observe.Resource]] = defaultdict(list)
     parsed: dict[str, tags.TagDeclaration] = {}
     for r in resources:
-        if not tags.declares(r.tags, prefix):
+        mapped, read_through = schema.apply(r.tags)
+        if not tags.declares(mapped):
             continue
-        d = tags.parse(r.tags, prefix, r.entity_type)
+        d = tags.parse(mapped, "", r.entity_type)
+        d.notes.extend(read_through)
         parsed[r.entity_id] = d
         groups[d.component or r.arn or r.entity_id].append(r)
     # Where the resources of one component disagree, each field takes the answer that cannot lower a rating. An intent or

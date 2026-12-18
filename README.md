@@ -31,6 +31,20 @@ A collector added by an upgrade appears in a running session only after `manage.
 The method evaluates `compliance_core` findings. Without a source of those it returns no rows: on AWS that is this
 collector for Security Hub controls, GuardDuty and Access Analyzer, and aws_core's own Inspector projection for CVEs.
 
+## Who owns what
+
+This adapter turns what TAP's AWS collector (aws_core) put on the grid into the core's declarations, observations and
+findings. It reads no AWS account and holds no credential of its own; only two collectors make requests: the outside-in
+probe, to the provider's own public endpoints, and `site_decisions`, to the provider's decision register. The rest
+belongs to others:
+
+| Owner | Owns |
+|---|---|
+| The provider | Its tags (or the mapping from its own tag names), its decision register, the AWS scanners it turns on and pays for |
+| TAP and aws_core | Reading the AWS accounts, the credential, the grid, schedules and run records, signing the outputs |
+| aydlette-vdr-tap | Rating the findings and writing the outputs |
+| A trust center | Publishing the signed outputs. It never reads this plugin |
+
 ## Quickstart
 
 [`examples/aws-provider.boot.json`](examples/aws-provider.boot.json) is a TAP boot record for a provider on AWS: the
@@ -39,7 +53,8 @@ governed profile, and the collectors in the order they must run. TAP's `manage.p
 resolves it. It pins the v0.5.0 releases, which predate the tag proposals and the check register in step 3: those
 come with the next release, and the pins move with it. To adopt it:
 
-1. Copy it into your TAP installation's `boot/`, set the regions, and give aws_core a read-only credential.
+1. Copy it into your TAP installation's `boot/`, set the regions, and give aws_core a read-only credential. If your
+   resources already carry your own classification tags, map them in the observer's configuration ("Your own tags").
 2. Copy the `aydlette-starter` profile under your own `profile_id`, govern it, and name it in the evaluations
    configuration.
 3. Boot. The first run rates every finding. What is missing is rated as the worst case and listed by the coverage
@@ -94,6 +109,29 @@ which the method reads as critical. The declaration's note says so. A value outs
 
 Resources sharing a `Component` that disagree on intent or data class get no intent or data (G5) and a note naming the
 disagreement.
+
+### Your own tags
+
+A provider that already tags its resources need not retag them. The observer's configuration names your tag key for
+any schema key, and maps your values onto the schema's:
+
+```json
+{"tag_schema": {
+  "keys":   {"DataSensitivity": "data-classification", "MissionCriticality": "tier"},
+  "values": {"DataSensitivity": {"Confidential": "pii", "Public": "public"},
+             "MissionCriticality": {"Tier 1": "critical", "Tier 2": "high"}}
+}}
+```
+
+A renamed key is read only under your name. Values match without regard to case. A value you don't map is read as it
+stands: the schema's own values always work, and anything else is refused and reported (G5), never matched to the
+nearest one. Each declaration's note names every key and value read through the mapping. `aydlette-aws-coverage` reads
+tags under the same mapping, and its proposals name your keys.
+
+The observer is configurable, so TAP lets no plugin seed its configuration: a boot record gives it one under
+`configurations`, with settings `{}` for the schema's own names (see `examples/aws-provider.boot.json`). The observer
+reads every account on the grid in one run, so give it exactly one configuration. With more than one it refuses to
+run, since each run would delete the declarations the other wrote.
 
 ## 2. Observe: inside-out rules
 

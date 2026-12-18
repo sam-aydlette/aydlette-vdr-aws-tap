@@ -20,6 +20,13 @@
   (aws-coverage-5).
 - The spec maps the FedRAMP rules the adapter serves to its criteria.
 - `examples/aws-provider.boot.json` and a README quickstart for a provider on AWS.
+- A provider's own tags declare its components (tags-11). The AWS observer is now configurable: its `tag_schema`
+  setting names the provider's tag key for any schema key and maps its values onto the schema's. **Breaking:** TAP
+  lets no plugin seed a configurable collector's configuration, so a boot record that fires the observer must give it
+  one under `configurations` (settings `{}` keeps the schema's own names), and a grid holds exactly one: with more
+  than one, the observer refuses to run.
+- Several AWS accounts share one grid: a test puts two accounts with the same function name and the same failing
+  check side by side, and each keeps its own declarations, flows, observations and ratings (batch-5).
 - Known limits. AWS-managed policy documents are not collected (unified-systems-com/aws-core-tap#364), so a principal
   that carries one is unread. Every service-linked role carries one, so a live run still withholds every access answer
   and every credential precondition stays LEV.

@@ -35,11 +35,20 @@ def isolate_collector_registry() -> Iterator[None]:
         yield
 
 
-def run(cls: type[CollectorBase]) -> Any:
+def run(cls: type[CollectorBase], settings: dict[str, Any] | None = None) -> Any:
+    from tap_auth.actors import BOOTLOADER, acting_as, get_builtin_actor
+    from tap_cares.run_configuration import check_declaration
+    from tap_cares.services.run_configuration import create_run_configuration
+
     key = f"{cls.__name__.lower()}-run"
     register_collector(key=key, cls=cls, scope=SCOPE, name=f"{cls.__name__} run fixture", description="fixture")
     reconcile_collector_nodes()
-    seed_test_configurations()  # its one not-configurable run configuration, as the plugin seed ships it
+    if check_declaration(cls).configurable:
+        # The operator's configuration, as a boot record's `configurations` entry writes it: never seeded.
+        with acting_as(get_builtin_actor(BOOTLOADER)):
+            create_run_configuration(component=f"{SCOPE}:{key}", name=key, settings=settings or {})
+    else:
+        seed_test_configurations()  # its one not-configurable run configuration, as the plugin seed ships it
     job = run_collection(Collector.objects.get(collector_registry=f"{SCOPE}:{key}"))
     job.refresh_from_db()
     assert (job.status, job.conclusion) == ("complete", "complete"), job.report
@@ -93,3 +102,63 @@ def test_a_resource_that_is_gone_takes_its_declaration_off_the_grid():
     summary = again().report["summary"]
     assert nightly not in declared(), summary
     assert "1 declarations, 0 declared flows and 0 memberships no tag gives any more deleted" in summary, summary
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-tags-11")
+def test_the_providers_own_tags_declare_its_components_through_the_observers_configuration():
+    from tap_grid.gryphon import read_scope
+    from tap_grid.services import create_node
+    from tap_plugin.aydlette_vdr.models import ComponentDeclaration
+    from tap_plugin.aydlette_vdr_aws.tags import TagSchema
+
+    from ..collectors.aws_observer.collector import AwsObserverCollector as Observer
+
+    a.build_resources()
+    # A resource tagged only in the provider's own words: no key of the method's schema on it.
+    arn = a.fn_arn("fixture-provider-tagged")
+    made = create_node("aws_core__aws_lambda", {
+        "name": "fixture-provider-tagged", "function_arn": arn, "configuration": {"FunctionName": "x"},
+        "tags": {"data-class": "Confidential", "tier": "Tier 1", "exposure": "private"}})  # fmt: skip
+    assert made.success, made.errors
+    schema = {"keys": {"DataSensitivity": "data-class", "MissionCriticality": "tier", "ExposureIntent": "exposure"},
+              "values": {"DataSensitivity": {"confidential": "pii"}, "MissionCriticality": {"tier 1": "high"},
+                         "ExposureIntent": {"private": "internal"}}}  # fmt: skip
+    run(Observer, {"tag_schema": schema})
+    rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, ComponentDeclaration, db_alias="default")
+    decl = rel.get(source="aydlette_vdr_aws", declaration_key=arn)
+    assert (decl.exposure_intent, decl.data, decl.criticality) == ("internal", ["pii"], "high")
+    assert "DataSensitivity read from tag data-class=Confidential as pii" in decl.note, decl.note
+    # The method's own names are still read where the provider's schema does not rename a key.
+    nightly = rel.get(source="aydlette_vdr_aws", declaration_key=a.fn_arn(a.NIGHTLY))
+    assert (nightly.exposure_intent, nightly.agency_scope) == ("internal", "one")
+    # Under the provider's schema, the schema's own name for a renamed key is not read: the public functions' tags say
+    # InternetReachable, which the provider did not rename, so they still declare; DataSensitivity they no longer give.
+    orders = rel.get(source="aydlette_vdr_aws", declaration_key=a.fn_arn(a.ORDERS))
+    assert orders.data == [] and "no DataSensitivity tag" in orders.note
+    assert TagSchema.from_settings({}) == TagSchema()
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-tags-11")
+def test_with_two_configurations_the_observer_refuses_to_run_and_deletes_nothing():
+    from tap_auth.actors import BOOTLOADER, acting_as, get_builtin_actor
+    from tap_cares.services.run_configuration import create_run_configuration
+
+    from tap_grid.gryphon import read_scope
+    from tap_plugin.aydlette_vdr.models import ComponentDeclaration
+
+    def declared() -> set[str]:
+        rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, ComponentDeclaration, db_alias="default")
+        return set(rel.filter(source="aydlette_vdr_aws").values_list("declaration_key", flat=True))
+
+    a.build_resources()
+    first = run(AwsObserverCollector)
+    before = declared()
+    assert before
+    key = f"{SCOPE}:{AwsObserverCollector.__name__.lower()}-run"
+    with acting_as(get_builtin_actor(BOOTLOADER)):
+        second = create_run_configuration(component=key, name="second", settings={})
+    job = run_collection(Collector.objects.get(collector_registry=key), run_configuration=second)
+    job.refresh_from_db()
+    assert job.conclusion != "complete", job.report
+    assert "has 2 configurations and runs with exactly one" in str(job.report), job.report
+    assert job.pk != first.pk and declared() == before

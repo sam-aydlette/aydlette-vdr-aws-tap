@@ -18,23 +18,27 @@ It writes one GRIFT batch:
   receiving one (`FLOW_SOURCE`, `FLOW_TARGET`).
 
 Resources no rule covers are counted in the run summary and left unobserved, so the gap shows as G7.
+
+Configurable, with one optional setting, `tag_schema`: the provider's own tag names and values (`tags.TagSchema`), so
+the tags it already has declare its components. Settings `{}` read the tag schema's own names. The observer reads every
+account on the grid in one run, so a grid needs exactly one configuration of it: two would each delete the
+declarations the other wrote, so with more than one it refuses to run.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.apps import apps
-from tap_cares import NOT_CONFIGURABLE
 from tap_cares.collectors import CollectorBase
 
 from tap_grid.grift.upgrade import build_header
 from tap_grid.gryphon import read_scope
 from tap_grid.models import BaseModel, Entity
 
-from ... import observe
+from ... import observe, tags
 from ...build import SOURCE, build_document
 
 if TYPE_CHECKING:
@@ -50,6 +54,42 @@ EDGE_TYPES = (
     "HOLDS_INLINE_POLICY__aws_core",
 )
 
+#: The registry key the observer runs under, by which the coverage Search finds its configuration.
+REGISTRY_KEY = "aydlette_vdr_aws:aws_observer"
+_NAMES: dict[str, Any] = {"type": "string", "minLength": 1, "maxLength": 128}
+CONFIG_SCHEMA: dict[str, Any] = {
+    "$id": "https://github.com/sam-aydlette/aydlette-vdr-aws-tap/schemas/aws-observer.config.v1.json",
+    "title": "aydlette_vdr_aws AWS observer",
+    "description": "How the provider's tags name the method's declaration fields. Empty: the tag schema's own names "
+    "(the README's tag table). One configuration per grid.",
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "tag_schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "title": "Tag schema",
+            "description": "The provider's tag key for a schema key, and its values for one, each to the schema's value.",
+            "properties": {
+                "keys": {
+                    "type": "object",
+                    "title": "Tag keys",
+                    "description": "Schema key to the provider's tag key, e.g. DataSensitivity: data-classification.",
+                    "propertyNames": {"enum": list(tags.DECLARING_KEYS)},
+                    "additionalProperties": _NAMES,
+                },
+                "values": {
+                    "type": "object",
+                    "title": "Tag values",
+                    "description": "Schema key to a map of the provider's values to the schema's, e.g. "
+                    "DataSensitivity: {Confidential: pii}. A value not in the map is read as it stands.",
+                    "propertyNames": {"enum": list(tags.DECLARING_KEYS)},
+                    "additionalProperties": {"type": "object", "additionalProperties": _NAMES},
+                },
+            },
+        }
+    },
+}
 _SITE_STARTED = "a1f0"
 _SITE_DONE = "a1f1"
 _SITE_NOTHING = "a1f2"
@@ -208,6 +248,44 @@ def load_earlier_declared(
     return decls, flows, members
 
 
+def load_configurations(*, collector_entity_id: Any = None, db_alias: str = "default") -> list[dict[str, Any]]:
+    """The settings of every live configuration of the observer: of the Collector node given, else of the one registered
+    under `REGISTRY_KEY`."""
+    from tap_cares.models import Collector, RunConfiguration
+
+    scope = read_scope.DEFAULT_SCOPE
+    collector = read_scope.node_relation(scope, Collector, db_alias=db_alias)
+    collector = (
+        collector.filter(entity_id=collector_entity_id)
+        if collector_entity_id is not None
+        else collector.filter(collector_registry=REGISTRY_KEY)
+    )
+    configured = read_scope.edge_relation(scope, db_alias=db_alias).filter(
+        edge_type="CONFIGURES", to_entity_id__in=collector.values("entity_id")
+    )
+    return list(
+        read_scope.node_relation(scope, RunConfiguration, db_alias=db_alias)
+        .filter(entity_id__in=configured.values("from_entity_id"))
+        .values_list("settings", flat=True)
+    )
+
+
+def load_tag_schema(*, db_alias: str = "default") -> tuple[tags.TagSchema, list[str]]:
+    """The tag schema the observer's configuration names, as a reader of the grid finds it, and a warning when there is
+    not exactly one configuration (none: the schema's own names)."""
+    settings = load_configurations(db_alias=db_alias)
+    if len(settings) == 1:
+        return tags.TagSchema.from_settings(settings[0]), []
+    return tags.TagSchema(), [
+        f"the AWS observer has {len(settings)} configurations, not one: tags are read under the schema's own names"
+    ]
+
+
+class ConfigurationsRefused(Exception):
+    """The observer has more than one configuration, so it does not run: each run would delete the other's
+    declarations."""
+
+
 def load_repositories(*, db_alias: str = "default") -> dict[str, observe.Resource]:
     """The GitHub repositories on the grid whose code scanning and Dependabot alerts were both read, by lower-case full
     name; none when github_core is not installed. One whose alerts were not read is left out: naming it as a holder
@@ -264,9 +342,9 @@ def load_inline_listed(*, db_alias: str = "default") -> frozenset[str]:
 class AwsObserverCollector(CollectorBase):
     """Turns aws_core's facts into the method's declarations and inside-out observations."""
 
-    # No settings and no secret: the plugin seeds this collector's one run configuration
-    # (grift/run-configuration.grift.json).
-    RUN_CONFIGURATION = NOT_CONFIGURABLE
+    # Configurable, no secret: the operator's one configuration names the provider's tag schema, or is empty.
+    CONFIG_SCHEMA_VERSION: ClassVar[int] = 1
+    CONFIG_SCHEMA: ClassVar[dict[str, Any]] = CONFIG_SCHEMA
     # One run at a time: overlapping runs would race the same grid writes.
     OVERLAP_WITHIN_CONFIGURATION = False
     OVERLAP_ACROSS_CONFIGURATIONS = False
@@ -276,6 +354,12 @@ class AwsObserverCollector(CollectorBase):
         # A derived run: it reads the grid, not an account, surface or stream of a source system, so it declares no
         # scopes (req-tap-cares-run-conclusion-2).
         report.declare_no_scopes()
+        configured = len(load_configurations(collector_entity_id=self.config.collector_entity_id))
+        if configured > 1:
+            raise ConfigurationsRefused(
+                f"the AWS observer has {configured} configurations and runs with exactly one: each run would delete "
+                "the declarations the other wrote. Delete all but one."
+            )
         report.info(_SITE_STARTED, "RUN_STARTED", "Reading aws_core nodes.")
         ctx.declare_no_surfaces()
         resources, edges = load_resources()
@@ -292,6 +376,7 @@ class AwsObserverCollector(CollectorBase):
             inline_listed=load_inline_listed(),
             repositories=load_repositories(),
             earlier_declarations=earlier_declarations, earlier_flows=earlier_flows, earlier_members=earlier_members,
+            schema=tags.TagSchema.from_settings(self.config.settings),
         )  # fmt: skip
         doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
         ctx.submit_grift(doc)

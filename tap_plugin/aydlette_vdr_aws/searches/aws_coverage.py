@@ -14,7 +14,7 @@ from tap_grid.gryphon import read_scope
 from tap_grid.models import BaseModel, Search
 
 from .. import coverage
-from ..collectors.aws_observer.collector import load_resources
+from ..collectors.aws_observer.collector import load_resources, load_tag_schema
 from ..observe import AWS
 
 INPUT_SCHEMA: dict[str, Any] = {"type": "object", "additionalProperties": False, "required": [], "properties": {}}
@@ -47,7 +47,8 @@ def aydlette_aws_coverage(
     merged, observations, flows = load_reconcile_inputs({}, db_alias=db_alias)
     observed = {o.target for o in observations} | {o.source for o in observations if o.source}
     intents = rc.observed_intents(observed, merged, observations, flows, now=datetime.now(UTC))
-    rows = coverage.tag_rows(resources, observed)
+    schema, schema_warnings = load_tag_schema(db_alias=db_alias)
+    rows = coverage.tag_rows(resources, observed, schema)
     counts = node_counts(db_alias=db_alias)
     in_scope = [r for r in rows if r["observed"]]
     totals = {
@@ -65,7 +66,8 @@ def aydlette_aws_coverage(
             "aws_sources": coverage.source_rows(counts, coverage.inspector_regions(resources)),
             "tag_fields": coverage.TAG_KEYS,
             # Proposals for a person to complete and put in the resource's IaC: never a declaration as they stand.
-            "tag_proposals": coverage.tag_proposals(resources, intents, observed),
+            "tag_proposals": coverage.tag_proposals(resources, intents, observed, schema),
+            "tag_schema": {"keys": dict(schema.keys), "values": {k: dict(v) for k, v in schema.values.items()}},
         },
-        "warnings": {},
+        "warnings": {"tag_schema": schema_warnings} if schema_warnings else {},
     }

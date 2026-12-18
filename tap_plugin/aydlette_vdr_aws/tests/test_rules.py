@@ -621,3 +621,31 @@ def test_no_access_answer_is_given_while_a_principals_permissions_were_not_all_r
     # An aws_core that collects none of it (before 0.11.1) names every principal.
     bare = [replace(r, fields={}, configuration={}) for r in resources if r.entity_type != AWS + "iam_inline_policy"]
     assert len(observe.access_unread(bare, edges[:2])) == 3 and observe.access_holders(bare, edges[:2]) == []
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-tags-11")
+def test_a_providers_own_tag_names_and_values_are_read_through_its_schema():
+    schema = tags.TagSchema(
+        keys={"DataSensitivity": "data-class", "MissionCriticality": "tier", "AgencyScope": "tenancy"},
+        values={
+            "DataSensitivity": {"Confidential": "pii", "Public": "public"},
+            "MissionCriticality": {"Tier 1": "high"},
+        },
+    )
+    mapped, notes = schema.apply({"data-class": " confidential ", "tier": "Tier 1", "tenancy": "many",
+                                  "ExposureIntent": "internal", "DataSensitivity": "public", "Owner": "team-a"})  # fmt: skip
+    # The provider's key wins over the schema's own name once mapped; a value missing from the map is read as it stands.
+    assert mapped == {"ExposureIntent": "internal", "DataSensitivity": "pii", "MissionCriticality": "high",
+                      "AgencyScope": "many"}  # fmt: skip
+    assert notes == ["DataSensitivity read from tag data-class= confidential  as pii",
+                     "MissionCriticality read from tag tier=Tier 1 as high", "AgencyScope read from tag tenancy=many"]  # fmt: skip
+    d = tags.parse(mapped)
+    assert (d.exposure_intent, d.data, d.criticality, d.agency_scope, d.problems) == ("internal", ["pii"], "high",
+                                                                                       "many", [])  # fmt: skip
+    # A provider value the map does not name is never matched to a near one: it reaches the parser and is refused (G5).
+    mapped, _ = schema.apply({"data-class": "Secret", "ExposureIntent": "internal"})
+    assert tags.parse(mapped).data == [] and "DataSensitivity='Secret'" in tags.parse(mapped).problems[0]
+    # No schema is the schema itself.
+    assert tags.TagSchema().apply({"DataSensitivity": "pii", "Owner": "x"}) == ({"DataSensitivity": "pii"}, [])
+    with pytest.raises(ValueError, match="not schema keys: Owner"):
+        tags.TagSchema(keys={"Owner": "owner"})
