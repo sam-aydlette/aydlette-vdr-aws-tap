@@ -36,7 +36,8 @@ collector for Security Hub controls, GuardDuty and Access Analyzer, and aws_core
 [`examples/aws-provider.boot.json`](examples/aws-provider.boot.json) is a TAP boot record for a provider on AWS: the
 two plugins with exactly the plugins they read, pinned, one run configuration for aws_core's sweep and one naming the
 governed profile, and the collectors in the order they must run. TAP's `manage.py boot --profile <name> --check`
-resolves it. To adopt it:
+resolves it. It pins the v0.5.0 releases, which predate the tag proposals and the check register in step 3: those
+come with the next release, and the pins move with it. To adopt it:
 
 1. Copy it into your TAP installation's `boot/`, set the regions, and give aws_core a read-only credential.
 2. Copy the `aydlette-starter` profile under your own `profile_id`, govern it, and name it in the evaluations
