@@ -67,3 +67,29 @@ def test_on_the_scanner_grid_the_observer_and_findings_runs_submit_their_batches
     assert "declarations over" in observed and not observed.startswith("0 declarations"), observed
     converted = run(AwsFindingsCollector).report["summary"]
     assert "open and" in converted and not converted.startswith("0 open and 0 resolved"), converted
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-tags-9")
+def test_a_resource_that_is_gone_takes_its_declaration_off_the_grid():
+    from tap_grid.gryphon import read_scope
+    from tap_grid.services import delete_node
+    from tap_plugin.aydlette_vdr.models import ComponentDeclaration
+
+    def declared() -> set[str]:
+        rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, ComponentDeclaration, db_alias="default")
+        return set(rel.filter(source="aydlette_vdr_aws").values_list("declaration_key", flat=True))
+
+    def again() -> Any:  # the collector is registered once, by the first run
+        job = run_collection(Collector.objects.get(collector_registry=f"{SCOPE}:awsobservercollector-run"))
+        job.refresh_from_db()
+        assert (job.status, job.conclusion) == ("complete", "complete"), job.report
+        return job
+
+    by_arn = a.build_resources()
+    run(AwsObserverCollector)
+    nightly = a.fn_arn(a.NIGHTLY)
+    assert nightly in declared()
+    assert delete_node(by_arn[nightly].pk, reason="operator").success
+    summary = again().report["summary"]
+    assert nightly not in declared(), summary
+    assert "1 declarations, 0 declared flows and 0 memberships no tag gives any more deleted" in summary, summary

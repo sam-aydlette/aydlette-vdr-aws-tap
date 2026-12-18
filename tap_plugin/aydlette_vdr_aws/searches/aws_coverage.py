@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections import Counter
+from datetime import UTC, datetime
 from typing import Any
 
 from django.apps import apps
+from tap_plugin.aydlette_vdr.method import reconcile as rc
 from tap_plugin.aydlette_vdr.searches.pain import load_reconcile_inputs
 
 from tap_grid.gryphon import read_scope
@@ -42,8 +44,9 @@ def aydlette_aws_coverage(
     if inputs:
         raise ValueError(f"unknown input {', '.join(sorted(inputs))}")
     resources, _ = load_resources(db_alias=db_alias)
-    _, observations, _ = load_reconcile_inputs({}, db_alias=db_alias)
+    merged, observations, flows = load_reconcile_inputs({}, db_alias=db_alias)
     observed = {o.target for o in observations} | {o.source for o in observations if o.source}
+    intents = rc.observed_intents(observed, merged, observations, flows, now=datetime.now(UTC))
     rows = coverage.tag_rows(resources, observed)
     counts = node_counts(db_alias=db_alias)
     in_scope = [r for r in rows if r["observed"]]
@@ -61,6 +64,8 @@ def aydlette_aws_coverage(
             "totals": totals,
             "aws_sources": coverage.source_rows(counts, coverage.inspector_regions(resources)),
             "tag_fields": coverage.TAG_KEYS,
+            # Proposals for a person to complete and put in the resource's IaC: never a declaration as they stand.
+            "tag_proposals": coverage.tag_proposals(resources, intents, observed),
         },
         "warnings": {},
     }

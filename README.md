@@ -31,6 +31,27 @@ A collector added by an upgrade appears in a running session only after `manage.
 The method evaluates `compliance_core` findings. Without a source of those it returns no rows: on AWS that is this
 collector for Security Hub controls, GuardDuty and Access Analyzer, and aws_core's own Inspector projection for CVEs.
 
+## Quickstart
+
+[`examples/aws-provider.boot.json`](examples/aws-provider.boot.json) is a TAP boot record for a provider on AWS: the
+two plugins with exactly the plugins they read, pinned, one run configuration for aws_core's sweep and one naming the
+governed profile, and the collectors in the order they must run. TAP's `manage.py boot --profile <name> --check`
+resolves it. To adopt it:
+
+1. Copy it into your TAP installation's `boot/`, set the regions, and give aws_core a read-only credential.
+2. Copy the `aydlette-starter` profile under your own `profile_id`, govern it, and name it in the evaluations
+   configuration.
+3. Boot. The first run rates every finding. What is missing is rated as the worst case and listed by the coverage
+   Searches: `aydlette-aws-coverage` proposes tags for each resource an observer saw (section 5), and `aydlette-coverage`
+   gives a check register to fill in.
+4. Tag the resources in your IaC, publish the decided check register, and point `aydlette_vdr:check_records` at it.
+   Each rerun decides more findings on evidence.
+
+Add a scanner plugin for CVE findings beyond Amazon Inspector: the method rates every open finding in
+`compliance_core`. grype's are tested with it (aydlette-vdr-tap's `test_grid_grype.py`); grype writes no detection time
+or severity, so those findings' clocks start at first evaluation and their impact is the worst case until vuln_mosaic
+fills the advisory's vector.
+
 ## 1. Declare: the tag schema
 
 Set these in the same Terraform or CloudFormation that creates the resource (`tags.py`).
@@ -165,8 +186,9 @@ nothing declares: such a resource is not reachable only when both observers clea
 
 Not covered here: flow telemetry such as VPC Flow Logs, and Network Access Analyzer findings, which aws_core stores only as raw JSON today.
 
-Known gap: the collector only adds and updates nodes. When a tag or resource is removed, its declaration, flow or
-observation stays on the grid until it is retired. Observations go stale and fail G7, but declarations and flows do not.
+When a tag or resource is removed, the next observer run deletes the declaration and declared flows it gave, and a
+resource that leaves a `Component` stops being declared by it. Inside-out and outside-in observations of a removed
+resource are not deleted; they go stale and fail G7.
 
 ## 4. Findings
 
@@ -217,6 +239,12 @@ The Search `aydlette-aws-coverage` adds what only the AWS side knows to aydlette
 * **Tags by resource type.** For each aws_core type: resources, how many an observer rule covers, how many carry
   declaring tags, and how many carry each tag in the schema. A tag the adapter defaults shows here, though not in the
   core Search. A missing `AgencyScope`, for example, is read as many agencies.
+* **Tag proposals.** For each resource an observer looked at that carries no declaring tag: the tags to add, as a map
+  and a Terraform `tags` block. `ExposureIntent` is what the fresh observations alone show, the reading the method
+  already gives an undeclared resource; with no such reading it is a placeholder. `DataSensitivity`,
+  `MissionCriticality` and `AgencyScope` are placeholders naming their values, which the parser refuses if applied
+  unedited. The free-text tags (`ExposureRationale`, `DataClassifiedBy`, `CriticalityJudgedBy`) are named under
+  `also_set` and left out, because any text would read as an answer. A person completes and applies them.
 * **AWS sources.** For IAM Access Analyzer, Config (recorder and conformance packs), Security Hub, GuardDuty, Inspector,
   VPC Flow Logs, Network Access Analyzer and Organizations tag policies: whether each is on in the account (aws_core holds
   a node for it), and whether this adapter reads it yet.

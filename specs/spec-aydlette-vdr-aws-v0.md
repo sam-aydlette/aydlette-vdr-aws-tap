@@ -37,7 +37,7 @@ Statuses follow the core spec: an acceptance criterion is `Implemented` only whe
 
 | RID | Name | Status | Notes |
 | --- | --- | :---: | --- |
-| req-aydlette-vdr-aws-tags | [Declarations From Tags](#declarations-from-tags) | In Development | ExposureIntent (or InternetReachable), DataSensitivity, MissionCriticality (or MissionCritical), AgencyScope and the deciders, as tags; bad values dropped and reported. |
+| req-aydlette-vdr-aws-tags | [Declarations From Tags](#declarations-from-tags) | Implemented | ExposureIntent (or InternetReachable), DataSensitivity, MissionCriticality (or MissionCritical), AgencyScope and the deciders, as tags; bad values dropped and reported. |
 | req-aydlette-vdr-aws-inside-out | [Inside-Out Rules](#inside-out-rules) | In Development | One rule per resource type over aws_core's facts; a rule that cannot answer emits nothing, never a guess. |
 | req-aydlette-vdr-aws-flows | [Flows](#flows) | In Development | Configured flows (CloudFront origins, INVOKES_LAMBDA) are observed; ReceivesFrom tags declare flows and what they carry. |
 | req-aydlette-vdr-aws-access | [Access](#access) | Implemented | Who holds an IAM role or customer-managed policy, from trust policies, attachments, group membership and identity policy documents; no answer while any principal's permissions were not all read. |
@@ -52,7 +52,7 @@ Statuses follow the core spec: an acceptance criterion is `Implemented` only whe
 ----
 RID: `req-aydlette-vdr-aws-tags`
 
-Status: `In Development`
+Status: `Implemented`
 
 A resource declares itself with tags set in the same Terraform or CloudFormation that creates it. `ExposureIntent` names the intent; when it is absent, `InternetReachable` (the tag samaydlette.com already uses) is read instead: `false` is internal, and `true` is public-edge for a type that is itself an internet front door and public-backed otherwise. When both are set, `ExposureIntent` is the statement and `InternetReachable` is checked against it: `false` with `public-edge` and `true` with `internal` contradict, and the declaration then has no intent and fails G5; `false` with `public-backed` is consistent, because a backed component has no direct path of its own. A value outside the vocabulary is dropped and reported, never coerced. Resources sharing a `Component` tag share one declaration (the template identifier of REQ-IRV-7); if they disagree, the declaration declares nothing and says why.
 
@@ -79,7 +79,7 @@ A resource declares itself with tags set in the same Terraform or CloudFormation
 | req-aydlette-vdr-aws-tags-7 | A Component tag shares one declaration | Implemented | REQ-IRV-7:  | `test_resources_sharing_a_component_get_one_declaration` |
 | req-aydlette-vdr-aws-tags-8 | A disagreeing Component declares nothing | Implemented | REQ-IRV-7:  | `test_a_component_whose_resources_disagree_declares_nothing_and_says_why` |
 | req-aydlette-vdr-aws-tags-10 | The older tags never lower a rating | Implemented | REQ-PAI-3: `MissionCritical=true` is critical and `false` states no tier, read as critical; `AgencyScope` single and multi are one and many; `MissionCriticality`, where set, is the statement. | `test_the_older_tags_are_read_without_lowering_anything` |
-| req-aydlette-vdr-aws-tags-9 | Removed tags retire their declarations | Backlog | When a tag or resource is removed, its declaration and flows leave the grid. | Known gap: the collector only adds and updates. |
+| req-aydlette-vdr-aws-tags-9 | Removed tags retire their declarations | Implemented | When a tag or resource is removed, its declaration and flows leave the grid on the next run, and a resource that leaves a component stops being declared by it. | `test_a_removed_tag_takes_its_declaration_flow_and_membership_with_it`, `test_a_resource_that_is_gone_takes_its_declaration_off_the_grid` (grid) |
 
 ### Inside-Out Rules
 ----
@@ -297,6 +297,7 @@ Per aws_core resource type: resources, how many an observer covers, how many car
 | req-aydlette-vdr-aws-coverage-2 | A declared resource no observer covers is listed | Implemented |  | `test_a_declared_resource_no_observer_covers_is_listed` |
 | req-aydlette-vdr-aws-coverage-3 | Sources are on when aws_core holds a node | Implemented |  | `test_sources_are_on_when_aws_core_holds_a_node`, `test_inspector_is_on_when_a_region_reports_it_enabled`, `test_a_service_node_without_configuration_still_shows_its_source_as_on` |
 | req-aydlette-vdr-aws-coverage-4 | The shipped Search node matches the runner | Implemented |  | `test_the_shipped_search_node_matches_the_runner` |
+| req-aydlette-vdr-aws-coverage-5 | Tag proposals fill only what was observed | Implemented | REQ-IRV-1: `aydlette-aws-coverage` proposes tags, as a map and a Terraform block, for each observed resource that declares nothing: the intent the fresh observations alone show (the one the method already reads for it), and for every tag a person decides a placeholder the parser refuses, or, for free text, a name and no value. | `test_tag_proposals_fill_only_what_the_observations_show_and_never_decide`, `test_the_search_proposes_tags_from_the_observations_on_the_grid` (grid) |
 
 ### AWS Finding Sources
 ----
@@ -362,6 +363,22 @@ A provider records its decisions about findings somewhere of its own. The collec
 | req-aydlette-vdr-aws-decisions-5 | An unreadable register changes nothing | Implemented | A register that is not the expected shape, has a duplicate id or a bad date, or is not served over HTTPS is refused and the run fails. | `test_a_register_that_cannot_be_read_is_refused`, `test_the_register_is_fetched_over_https_only` |
 | req-aydlette-vdr-aws-decisions-6 | The method reads the disposition on a grid | Implemented | On a grid, a decision puts a disposition in force on an open control finding; relabelling it changes the kind of the same record; dropping it from the register deletes it. | `test_a_decision_on_a_grid_accepts_the_finding_until_the_register_drops_it` (grid) |
 | req-aydlette-vdr-aws-decisions-7 | A provider's register is fitted by settings | Implemented | With no settings a register in the reader's own terms is read as written (`applies_to.check_ids` is the finding's `vuln_id`, `applies_to.findings` its `source_key`). `field_names`, `kinds`, `in_force` and `match` fit another provider's register. Settings that cannot work (an unknown finding attribute, a pattern that does not compile, a group the pattern does not capture, a kind the method does not have) are refused. | `test_with_no_settings_a_register_in_the_readers_own_terms_is_read_as_written`, `test_another_providers_words_for_kind_status_and_fields_are_settings`, `test_settings_that_cannot_work_are_refused` |
+
+## FedRAMP Crosswalk
+
+The FedRAMP VDR and VER rules this adapter feeds (FedRAMP Consolidated Rules for 2026, version 33). Every rule, with where
+it is met, is in aydlette-vdr-tap's crosswalk; this lists only what the AWS side adds. `tests/test_spec.py` checks that
+every criterion named here exists and is `Implemented`.
+
+| FedRAMP rule | What this adapter adds | Criteria |
+| --- | --- | --- |
+| VDR-CSO-DET Vulnerability Detection | Security Hub controls, GuardDuty and IAM Access Analyzer findings as the method's findings; Inspector's reach it through aws_core. | req-aydlette-vdr-aws-findings-4, req-aydlette-vdr-aws-findings-12, req-aydlette-vdr-aws-findings-13, req-aydlette-vdr-aws-findings-1 |
+| VDR-CSO-ADT Automate Detection | Every observer and converter runs as a collector after each aws_core sweep. | req-aydlette-vdr-aws-findings-7, req-aydlette-vdr-aws-tags-9 |
+| VDR-CSO-MSP Maintain Security | The outside-in probe sends one unauthenticated request and records when it is allowlisted. | req-aydlette-vdr-aws-outside-in-4 |
+| VER-EVA-EIR Evaluate Internet-Reachability | Inside-out rules, IAM Access Analyzer as a second observer, and the outside-in probe. | req-aydlette-vdr-aws-inside-out-1, req-aydlette-vdr-aws-inside-out-10, req-aydlette-vdr-aws-outside-in-2, req-aydlette-vdr-aws-outside-in-3 |
+| VER-EVA-ELX Evaluate Exploitability | Authenticated ingress and access holders, read from AWS settings and IAM policy data. | req-aydlette-vdr-aws-ingress-1, req-aydlette-vdr-aws-access-6 |
+| VER-EVA-EFA Evaluation Factors | Known threats: GuardDuty's detected threats as observed exploitation. Privilege: who holds a role or policy. | req-aydlette-vdr-aws-findings-3, req-aydlette-vdr-aws-access-10 |
+| VER-EVA-EPA Estimate Potential Agency Impact | Data class, criticality and agency scope from resource tags. | req-aydlette-vdr-aws-tags-1, req-aydlette-vdr-aws-tags-10 |
 
 ## Future
 

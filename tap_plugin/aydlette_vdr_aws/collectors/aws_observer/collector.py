@@ -178,6 +178,36 @@ def load_earlier_access(*, db_alias: str = "default") -> dict[str, str]:
     return {k: str(e) for k, e in rel.filter(source=SOURCE, kind="access").values_list("observation_key", "entity_id")}
 
 
+def load_earlier_declared(
+    *, db_alias: str = "default"
+) -> tuple[dict[str, str], dict[str, str], dict[tuple[str, str], str]]:
+    """The declarations and declared flows this observer wrote earlier and that are still live, by key, and each
+    declaration's `DECLARES_COMPONENT` edges, by (declaration key, resource entity id)."""
+    from tap_plugin.aydlette_vdr.models import ComponentDeclaration, DeclaredFlow
+
+    scope = read_scope.DEFAULT_SCOPE
+    decls = {
+        k: str(e)
+        for k, e in read_scope.node_relation(scope, ComponentDeclaration, db_alias=db_alias)
+        .filter(source=SOURCE)
+        .values_list("declaration_key", "entity_id")
+    }
+    flows = {
+        k: str(e)
+        for k, e in read_scope.node_relation(scope, DeclaredFlow, db_alias=db_alias)
+        .filter(source=SOURCE)
+        .values_list("flow_key", "entity_id")
+    }
+    key_of = {e: k for k, e in decls.items()}
+    rel = read_scope.edge_relation(scope, db_alias=db_alias).filter(
+        edge_type="DECLARES_COMPONENT__aydlette_vdr", from_entity_id__in=list(key_of)
+    )
+    members = {
+        (key_of[str(a)], str(b)): str(e) for e, a, b in rel.values_list("entity_id", "from_entity_id", "to_entity_id")
+    }
+    return decls, flows, members
+
+
 def load_repositories(*, db_alias: str = "default") -> dict[str, observe.Resource]:
     """The GitHub repositories on the grid whose code scanning and Dependabot alerts were both read, by lower-case full
     name; none when github_core is not installed. One whose alerts were not read is left out: naming it as a holder
@@ -255,11 +285,13 @@ class AwsObserverCollector(CollectorBase):
             report.info(_SITE_NOTHING, "NOTHING_TO_DO", summary)
             return
         analysed = load_analyzer()
+        earlier_declarations, earlier_flows, earlier_members = load_earlier_declared()
         doc, counts = build_document(
             resources, edges, datetime.now(UTC), earlier_access=load_earlier_access(),
             analyzer=observe.analyzer_paths(*analysed) + observe.analyzer_clear(resources, *load_analyzers(), *analysed),
             inline_listed=load_inline_listed(),
             repositories=load_repositories(),
+            earlier_declarations=earlier_declarations, earlier_flows=earlier_flows, earlier_members=earlier_members,
         )  # fmt: skip
         doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
         ctx.submit_grift(doc)
@@ -272,6 +304,8 @@ class AwsObserverCollector(CollectorBase):
             f"{counts.get('access_withheld', 0)} roles and policies withheld "
             f"({len(counts.get('access_unread', []))} principals whose permissions were not all read), "
             f"{counts.get('access_retired', 0)} earlier access answers deleted; "
+            f"{counts.get('declarations_retired', 0)} declarations, {counts.get('flows_retired', 0)} declared flows and "
+            f"{counts.get('members_retired', 0)} memberships no tag gives any more deleted; "
             f"{counts.get('declared_flows', 0)} declared flows ({counts.get('flows_unresolved_sender', 0)} ReceivesFrom senders "
             f"not found); {counts.get('declared_but_no_rule', 0)} declared resources no rule covers (unobserved, G7)."
         )

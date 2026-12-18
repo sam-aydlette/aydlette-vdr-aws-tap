@@ -95,3 +95,70 @@ def test_a_service_node_without_configuration_still_shows_its_source_as_on():
     sources = {s["source"]: s for s in out["info"]["aws_sources"]}
     assert sources["security_hub"]["on"] is True and sources["security_hub"]["nodes"] == 1
     assert sources["guardduty"]["on"] is False
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-coverage-5")
+def test_tag_proposals_fill_only_what_the_observations_show_and_never_decide():
+    from tap_plugin.aydlette_vdr_aws import tags
+
+    rs = [
+        R("lambda", "seen-public"),
+        R("s3_bucket", "seen-nothing"),
+        R("lambda", "declared", {"ExposureIntent": "internal", "DataSensitivity": "internal"}),
+        R("iam_role", "unobserved"),
+    ]
+    out = coverage.tag_proposals(
+        rs, {"seen-public": "public-edge"}, observed={"seen-public", "seen-nothing", "declared"}
+    )
+    # Only observed resources with no declaring tag get a proposal.
+    assert [p["name"] for p in out] == ["seen-public", "seen-nothing"]
+    public, unknown = out
+    assert public["tags"]["ExposureIntent"] == "public-edge" and public["observed_intent"] == "public-edge"
+    assert unknown["tags"]["ExposureIntent"].startswith("TODO") and unknown["observed_intent"] is None
+    assert public["terraform"].startswith('tags = {\n  ExposureIntent = "public-edge"\n')
+    # Applied unedited, every placeholder is refused by the parser: no data class (G5), and the tier and scope read as
+    # the worst case.
+    for p in out:
+        d = tags.parse(p["tags"], "", AWS + p["entity_type"])
+        assert d.data == [] and d.criticality is None and d.agency_scope is None and len(d.problems) >= 3
+        # The free-text tags are named, not filled: a placeholder would read as an answer.
+        assert (d.exposure_rationale, d.classified_by, d.criticality_judged_by) == (None, None, None)
+        assert set(p["also_set"]) == {"ExposureRationale", "DataClassifiedBy", "CriticalityJudgedBy"}
+    assert tags.parse(unknown["tags"], "", AWS + "s3_bucket").exposure_intent is None
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-coverage-5")
+@pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+def test_the_search_proposes_tags_from_the_observations_on_the_grid():
+    from datetime import UTC, datetime, timedelta
+
+    from tap_grid.models import Entity
+    from tap_grid.services import create_edge, create_node
+
+    from tap_plugin.aydlette_vdr_aws.searches.aws_coverage import aydlette_aws_coverage
+
+    def node(etype: str, payload: dict) -> str:
+        made = create_node(etype, payload)
+        assert made.success, made.errors
+        return str(made.entity_id)
+
+    seen = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    fns = {}
+    for name, found in (("quiet-fn", False), ("open-fn", True)):
+        arn = f"arn:aws:lambda:us-east-2:111122223333:function:{name}"
+        fns[name] = node("aws_core__aws_lambda", {"name": name, "function_arn": arn, "configuration": {}})
+        for observer in ("inside-out", "outside-in"):
+            o = node("aydlette_vdr__observation", {
+                "source": "fixture", "observation_key": f"{name}|{observer}", "observer": observer,
+                "kind": "internet-path", "path_found": found, "observed_at": seen, "method": "fixture",
+                "evidence": "fixture", "allowlisted": False if observer == "outside-in" else None})  # fmt: skip
+            create_edge(
+                Entity.objects.get(pk=o), Entity.objects.get(pk=fns[name]), "OBSERVES_COMPONENT__aydlette_vdr", {}
+            )
+    out = aydlette_aws_coverage(None, {}, db_alias="default")  # type: ignore[arg-type]
+    proposed = {p["name"]: p for p in out["info"]["tag_proposals"]}
+    assert set(proposed) == {"quiet-fn", "open-fn"}
+    # Both observers found no path: internal, the reading the method already gives it. A path: public-edge.
+    assert proposed["quiet-fn"]["tags"]["ExposureIntent"] == "internal"
+    assert proposed["open-fn"]["tags"]["ExposureIntent"] == "public-edge"
+    assert proposed["quiet-fn"]["arn"].endswith(":function:quiet-fn")

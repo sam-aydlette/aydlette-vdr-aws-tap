@@ -104,6 +104,52 @@ def tag_rows(resources: Iterable[Resource], observed: set[str], prefix: str = ""
     return rows
 
 
+#: The tags a person must decide, with the values each takes: a proposal never fills these in. The choices are separated
+#: by spaces, which AWS tag values allow, so a placeholder applied unedited reaches the parser and is refused there.
+TO_DECIDE: dict[str, str] = {
+    "DataSensitivity": "public internal pii cui pii+cui",
+    "MissionCriticality": "critical high moderate low",
+    "AgencyScope": "none one many",
+}
+#: Free-text tags a person must also set. The parser takes any text for them, so a placeholder would read as an answer:
+#: a proposal names them and leaves them out.
+ALSO_SET: dict[str, str] = {
+    "ExposureRationale": "one sentence on why the resource has this exposure",
+    "DataClassifiedBy": "the role that classified the data",
+    "CriticalityJudgedBy": "the role that judged criticality",
+}
+
+
+def tag_proposals(resources: Iterable[Resource], intents: Mapping[str, str], observed: set[str],
+                  prefix: str = "") -> list[dict[str, Any]]:  # fmt: skip
+    """One proposal per resource an observer looked at that carries no declaring tags: the `ExposureIntent` the fresh
+    observations alone show (aydlette_vdr's `observed_intents`), or none when they show none, and every tag a person
+    must decide, left as a placeholder naming its values; the free-text tags are named under `also_set` and left
+    out. The proposed intent is the one the method already reads for a
+    resource nothing declares (REQ-IRV-1), so copying it lowers nothing. A placeholder is not a value the tag parser
+    accepts, so one copied unedited is dropped and reported: a missing data class fails G5, and a missing tier or
+    agency scope reads as the worst case."""
+    out = []
+    for r in sorted(resources, key=lambda r: (r.entity_type, r.name or "", r.entity_id)):
+        if r.entity_id not in observed or tags.declares(r.tags, prefix):
+            continue
+        intent = intents.get(r.entity_id)
+        proposed = {
+            "ExposureIntent": intent or "TODO: public-edge public-backed internal",
+            **{k: f"TODO: {v}" for k, v in TO_DECIDE.items()},
+        }
+        out.append({
+            "arn": r.arn, "name": r.name, "entity_type": r.entity_type.removeprefix(AWS),
+            "observed_intent": intent,
+            "basis": "what the fresh observations alone show" if intent else
+                     "the observations do not show an exposure: both observers must cover a resource to show it internal",
+            "tags": {f"{prefix}{k}": v for k, v in proposed.items()},
+            "also_set": {f"{prefix}{k}": v for k, v in ALSO_SET.items()},
+            "terraform": "tags = {\n" + "".join(f'  {prefix}{k} = "{v}"\n' for k, v in proposed.items()) + "}",
+        })  # fmt: skip
+    return out
+
+
 def inspector_regions(resources: Iterable[Resource]) -> dict[str, str]:
     """Inspector's status by region, from aws_core's account-region nodes. A region aws_core did not ask is absent."""
     return {

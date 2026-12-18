@@ -41,9 +41,15 @@ def build_document(
     analyzer: list[observe.Found] | None = None,
     inline_listed: frozenset[str] = frozenset(),
     repositories: Mapping[str, observe.Resource] = MappingProxyType({}),
+    earlier_declarations: Mapping[str, str] = MappingProxyType({}),
+    earlier_flows: Mapping[str, str] = MappingProxyType({}),
+    earlier_members: Mapping[tuple[str, str], str] = MappingProxyType({}),
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The GRIFT batch and the run's counts. Pure apart from the inputs. `earlier_access` maps the observation key of
     each access observation an earlier run wrote to its entity id: one this run does not write again is deleted.
+    `earlier_declarations` and `earlier_flows` do the same for declarations (by declaration key) and declared flows (by
+    flow key), and `earlier_members` maps (declaration key, resource entity id) to the id of the `DECLARES_COMPONENT`
+    edge an earlier run wrote: a tag or resource that is gone takes its declaration, flow or membership with it.
     `analyzer` is IAM Access Analyzer's answers (`observe.analyzer_paths`), written beside the rules' own.
     `inline_listed` is the principals whose inline policies aws_core listed to the end (`observe.access_unread`).
     `repositories` is the GitHub repositories on the grid whose alerts were read, by lower-case full name."""
@@ -233,6 +239,29 @@ def build_document(
         if key not in written
     ]
     counts["access_retired"] = len(retired)
+    # Declarations, declared flows and memberships the tags no longer give are deleted too (a deleted node takes its
+    # edges with it). Without this a removed tag would keep declaring its component until someone cleaned the grid.
+    declared = {n["node"]["declaration_key"] for n in nodes if n["entity"]["entity_type"] == DECLARATION}
+    flowed = {n["node"]["flow_key"] for n in nodes if n["entity"]["entity_type"] == FLOW}
+    retired += [
+        {"entity_id": eid, "entity_type": DECLARATION, "reason": "no resource carries these declaring tags any more"}
+        for key, eid in sorted(earlier_declarations.items())
+        if key not in declared
+    ] + [
+        {"entity_id": eid, "entity_type": FLOW, "reason": "no ReceivesFrom tag declares this flow any more"}
+        for key, eid in sorted(earlier_flows.items())
+        if key not in flowed
+    ]
+    memberships = {(e["from_key"]["key"]["declaration_key"], e["to_entity_id"])
+               for e in (x["edge"] for x in out_edges) if e["edge_type"] == "DECLARES_COMPONENT__aydlette_vdr"}  # fmt: skip
+    left = [
+        {"entity_id": eid, "entity_type": "edge", "reason": "the resource no longer belongs to this component"}
+        for (key, rid), eid in sorted(earlier_members.items())
+        if key in declared and (key, rid) not in memberships
+    ]
+    counts["declarations_retired"] = sum(1 for r in retired if r["entity_type"] == DECLARATION)
+    counts["flows_retired"] = sum(1 for r in retired if r["entity_type"] == FLOW)
+    counts["members_retired"] = len(left)
 
     counts["declared_but_no_rule"] = sum(uncovered.values())
     title = f"AWS observer ({counts['declarations']} declarations, {counts['paths_found'] + counts['no_path']} paths, {counts['flows']} flows)"
@@ -263,11 +292,11 @@ def build_document(
             }
         ],
     }
-    if retired:
+    if retired or left:
         doc["batches"][0]["deletes"] = {
             "on_missing": "ignore",
             "on_tombstoned": "ignore",
-            "edges": [],
+            "edges": left,
             "nodes": retired,
         }
     return doc, {**counts, "uncovered_declared_types": dict(uncovered), "access_unread": access_unread}

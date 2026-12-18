@@ -227,6 +227,40 @@ def test_an_access_answer_not_given_again_is_deleted():
     assert counts["access_retired"] == 0
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-tags-9")
+def test_a_removed_tag_takes_its_declaration_flow_and_membership_with_it():
+    cdn, bucket, untagged = site()
+    first, _ = build.build_document([cdn, bucket, untagged], [], NOW)
+    assert "deletes" not in first["batches"][0]
+    (flow,) = nodes_of(first, build.FLOW)
+    earlier = {
+        "earlier_declarations": {"site-cdn": "d-cdn", "arn:bucket": "d-bucket", "gone-component": "d-gone"},
+        "earlier_flows": {flow["node"]["flow_key"]: "f-1", "arn:old>arn:bucket": "f-old"},
+        "earlier_members": {
+            ("site-cdn", "cdn"): "m-cdn",
+            ("site-cdn", "old-cdn"): "m-old",
+            ("gone-component", "x"): "m-x",
+        },
+    }
+    # Nothing changed but one component that no resource declares any more, one stale flow, one stale member.
+    doc, counts = build.build_document([cdn, bucket, untagged], [], NOW, **earlier)
+    deletes = doc["batches"][0]["deletes"]
+    assert [(n["entity_id"], n["entity_type"]) for n in deletes["nodes"]] == [
+        ("d-gone", build.DECLARATION),
+        ("f-old", build.FLOW),
+    ]
+    # A member of a declaration that is itself deleted goes with it; only the live declaration's lost member is named.
+    assert [e["entity_id"] for e in deletes["edges"]] == ["m-old"]
+    assert (counts["declarations_retired"], counts["flows_retired"], counts["members_retired"]) == (1, 1, 1)
+    # The bucket's tags are removed: its declaration and the flow its ReceivesFrom declared are deleted.
+    bare = build.observe.Resource(bucket.entity_id, bucket.entity_type, bucket.name, bucket.arn, bucket.fields,
+                                  bucket.configuration, None)  # fmt: skip
+    doc, counts = build.build_document([cdn, bare, untagged], [], NOW, **earlier)
+    gone = {n["entity_id"] for n in doc["batches"][0]["deletes"]["nodes"]}
+    assert {"d-bucket", "f-1"} <= gone and not nodes_of(doc, build.FLOW)
+    assert not [d for d in nodes_of(doc, build.DECLARATION) if d["node"]["declaration_key"] == "arn:bucket"]
+
+
 def analyzer_row(key="a1", **over):
     return {"entity_id": key, "finding_id": f"uuid-{key}", "finding_type": "ExternalAccess", "status": "ACTIVE",
             "is_public": False, "resource_arn": "arn:role", "analyzed_at": "2026-11-18T06:00:00+00:00", **over}  # fmt: skip

@@ -58,3 +58,14 @@ def test_a_requirement_is_implemented_only_when_all_its_criteria_are():
     for rid, status in rids.items():
         mine = [s for a, s in acids.items() if a.rsplit("-", 1)[0] == rid]
         assert (status == "Implemented") == (bool(mine) and all(s == "Implemented" for s in mine)), rid
+
+
+def test_the_fedramp_crosswalk_cites_only_implemented_criteria():
+    text = (SPECS / "spec-aydlette-vdr-aws-v0.md").read_text()
+    section = text.split("## FedRAMP Crosswalk", 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(r"^\| (V[DE]R-[A-Z]{3}-[A-Z]{3}) [^|]*\|[^|]*\|([^|]*)\|", section, re.MULTILINE)
+    assert rows and len({r[0] for r in rows}) == len(rows)
+    _, acids = spec()
+    for rule, criteria in rows:
+        named = re.findall(r"req-[a-z0-9-]+-\d+", criteria)
+        assert named and all(acids.get(a) == "Implemented" for a in named), (rule, named)
