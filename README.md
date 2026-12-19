@@ -50,8 +50,7 @@ belongs to others:
 [`examples/aws-provider.boot.json`](examples/aws-provider.boot.json) is a TAP boot record for a provider on AWS: the
 two plugins with exactly the plugins they read, pinned, one run configuration for aws_core's sweep and one naming the
 governed profile, and the collectors in the order they must run. TAP's `manage.py boot --profile <name> --check`
-resolves it. It pins the core's v0.6.0 and this adapter's v0.5.0, which predates the tag proposals in step 3 and a
-provider's own tags: those come with this adapter's next release, and the pin moves with it. To adopt it:
+resolves it. It pins the v0.6.0 releases of both plugins. To adopt it:
 
 1. Copy it into your TAP installation's `boot/`, set the regions, and give aws_core a read-only credential. If your
    resources already carry your own classification tags, map them in the observer's configuration ("Your own tags").
