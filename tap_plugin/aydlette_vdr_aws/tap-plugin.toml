@@ -1,5 +1,5 @@
 manifest_version = "0"
-plugin_version = "0.5.0"
+plugin_version = "0.6.0"
 requires_tap = ">=0.7.1"  # the floor of aws_core 0.11.1, whose IAM policy documents the access rules read
 slug = "aydlette_vdr_aws"
 name = "Aydlette VDR AWS"
@@ -27,4 +27,4 @@ status = "compatible"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in: depends_on closure + self, offline, credential-free."
-sha256 = "5cc371e1f0467d75e7e609ebfb2e5811e02586b70302334d109946504a263ca1"
+sha256 = "3d3395cd8510204632ec9f05f670b98ed63268a4b8cf883fff8addc328510145"

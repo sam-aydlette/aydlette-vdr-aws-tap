@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - Access holders read aws_core's identity policy data (aws_core 0.11.1, unified-systems-com/aws-core-tap#358). A
   role, user, group or customer-managed policy is held by whoever an identity policy lets act on it: an attached
