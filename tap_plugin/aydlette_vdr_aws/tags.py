@@ -47,6 +47,7 @@ A value outside the vocabulary is dropped and reported, never coerced, so the ga
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 EXPOSURE = ("public-edge", "public-backed", "internal")
@@ -66,6 +67,53 @@ FRONT_DOOR_TYPES = frozenset({
     "cloudfront_distribution", "apigateway_http_api", "apigateway_rest_api", "apigateway_stage",
     "apigateway_domain_name", "alb", "elb", "cognito_user_pool", "lambda_function_url",
 })  # fmt: skip
+
+
+@dataclass(frozen=True)
+class TagSchema:
+    """A provider's own tag names and values for the schema's keys, so the tags it already has declare its components
+    without retagging. `keys` maps a schema key to the provider's tag key; `values` maps a schema key to the provider's
+    values for it, each to the schema's value. A provider value is matched without regard to case or surrounding space.
+
+    A key the schema does not map is read under its own name. A value it does not map is read as it stands, so the
+    schema's own vocabulary always works, and anything else reaches the parser, which drops and reports it (G5). A
+    mapped value is never guessed at: a provider value missing from the map is not matched to the nearest one. Every
+    key or value read through the schema is named in the declaration's note."""
+
+    keys: Mapping[str, str] = field(default_factory=dict)
+    values: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        unknown = sorted((set(self.keys) | set(self.values)) - set(DECLARING_KEYS))
+        if unknown:
+            raise ValueError(f"not schema keys: {', '.join(unknown)}")
+
+    @classmethod
+    def from_settings(cls, settings: Mapping[str, object] | None) -> TagSchema:
+        """The schema a run configuration's `tag_schema` setting states; none is the schema itself."""
+        given = (settings or {}).get("tag_schema")
+        if not isinstance(given, Mapping):
+            return cls()
+        keys, values = given.get("keys"), given.get("values")
+        return cls(keys=dict(keys) if isinstance(keys, Mapping) else {},
+                   values={k: dict(v) for k, v in values.items()} if isinstance(values, Mapping) else {})  # fmt: skip
+
+    def apply(self, tags: Mapping[str, str] | None) -> tuple[dict[str, str], list[str]]:
+        """The resource's tags under the schema's keys and values, and a note for each one read through the mapping.
+        Tags that are not the schema's are left out."""
+        out: dict[str, str] = {}
+        notes: list[str] = []
+        t = tags or {}
+        for key in DECLARING_KEYS:
+            theirs = self.keys.get(key, key)
+            raw = t.get(theirs)
+            if not isinstance(raw, str):
+                continue
+            mapped = {k.strip().lower(): v for k, v in (self.values.get(key) or {}).items()}.get(raw.strip().lower())
+            out[key] = mapped if mapped is not None else raw
+            if theirs != key or mapped is not None:
+                notes.append(f"{key} read from tag {theirs}={raw}" + (f" as {mapped}" if mapped is not None else ""))
+        return out, notes
 
 
 @dataclass(frozen=True)

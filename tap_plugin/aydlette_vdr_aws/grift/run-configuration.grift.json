@@ -21,26 +21,9 @@
    "batch_node": {
     "source": "tap_plugin.aydlette_vdr_aws.grift.run-configuration",
     "name": "aydlette_vdr_aws run configurations v0",
-    "description": "The plugin's not-configurable run configurations, one per collector: no settings and no secret."
+    "description": "The plugin's not-configurable run configurations, one per collector: no settings and no secret. The AWS observer is configurable, so its configuration is the operator's."
    },
    "nodes": [
-    {
-     "entity": {
-      "entity_id": "8fbd13c8-6156-5042-add7-fd1b66109984",
-      "entity_type": "run_configuration",
-      "name": "Aydlette VDR AWS Observer",
-      "dimensions": {
-       "tap.cares": "run_configuration"
-      }
-     },
-     "node": {
-      "name": "Aydlette VDR AWS Observer",
-      "description": "The aws_observer collector's only configuration; it has nothing to configure.",
-      "configurability": "not_configurable",
-      "settings": {},
-      "seeded_by": "plugin:aydlette_vdr_aws"
-     }
-    },
     {
      "entity": {
       "entity_id": "4a719d42-699c-515f-8a38-6ad74a195104",
@@ -77,24 +60,6 @@
     }
    ],
    "edges": [
-    {
-     "entity": {
-      "entity_id": "d63b4a2d-e808-56fb-9d1a-30ae1e1bdc81",
-      "entity_type": "edge",
-      "dimensions": {}
-     },
-     "edge": {
-      "edge_type": "CONFIGURES",
-      "properties": {},
-      "from_entity_id": "8fbd13c8-6156-5042-add7-fd1b66109984",
-      "to_key": {
-       "entity_type": "collector",
-       "key": {
-        "collector_registry": "aydlette_vdr_aws:aws_observer"
-       }
-      }
-     }
-    },
     {
      "entity": {
       "entity_id": "6f50ac88-8259-594c-94cb-389e27a229f0",

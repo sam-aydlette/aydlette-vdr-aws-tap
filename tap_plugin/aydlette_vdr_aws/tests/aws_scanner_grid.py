@@ -94,6 +94,42 @@ def build_resources() -> dict[str, Any]:
     return by_arn
 
 
+#: A second account, AWS's other documentation account id, for the test of several accounts on one grid.
+ACCOUNT_B = "444455556666"
+
+
+def fn_arn_b(name: str) -> str:
+    return f"arn:aws:lambda:{REGION}:{ACCOUNT_B}:function:{name}"
+
+
+def add_second_account() -> Any:
+    """A function in a second account with the same name as the public-backed one, declared internal, and a Security Hub
+    finding on it: account A's Lambda.2 finding with the account changed, as aws_core would store it from a second
+    run configuration. Call before `store_securityhub`, whose converter then reads both accounts' findings."""
+    from tap_grid.services import create_edge
+
+    fn = _node("aws_core__aws_lambda", {
+        "name": ORDERS, "function_arn": fn_arn_b(ORDERS), "configuration": {"FunctionName": ORDERS},
+        "tags": {"InternetReachable": "false", "DataSensitivity": "internal", "AgencyScope": "single"}})  # fmt: skip
+    text = (FIXTURES / "securityhub_get_findings.json").read_text(encoding="utf-8").replace(ACCOUNT, ACCOUNT_B)
+    (f,) = [
+        f for f in json.loads(text)["Findings"] if (f.get("Compliance") or {}).get("SecurityControlId") == "Lambda.2"
+    ]
+    compliance = f["Compliance"]
+    node = _node("aws_core__aws_securityhub_finding", {
+        "name": f["Title"][:255], "finding_id": f["Id"], "product_arn": f["ProductArn"],
+        "product_name": f["ProductName"], "generator_id": f["GeneratorId"], "aws_account_id": f["AwsAccountId"],
+        "region": f["Region"], "title": f["Title"], "severity_label": f["Severity"]["Label"],
+        "severity_normalized": f["Severity"]["Normalized"], "workflow_status": f["Workflow"]["Status"],
+        "record_state": f["RecordState"], "compliance_status": compliance.get("Status") or "",
+        "security_control_id": compliance.get("SecurityControlId") or "",
+        "resource_types": [r["Type"] for r in f["Resources"]], "resource_ids": [r["Id"] for r in f["Resources"]],
+        "first_observed_at": f["FirstObservedAt"], "description": f["Description"], "types": f["Types"],
+        "vulnerabilities": f.get("Vulnerabilities")})  # fmt: skip
+    create_edge(node, fn, "CONCERNS_RESOURCE__aws_core", {})
+    return fn
+
+
 def observe() -> dict[str, Any]:
     """Run the inside-out observer and the outside-in verdicts over the grid's aws_core nodes, as the two collectors
     do. The probe's network call is replaced: the API answers 401 (it wants a token) and S3 answers AccessDenied."""

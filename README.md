@@ -31,6 +31,43 @@ A collector added by an upgrade appears in a running session only after `manage.
 The method evaluates `compliance_core` findings. Without a source of those it returns no rows: on AWS that is this
 collector for Security Hub controls, GuardDuty and Access Analyzer, and aws_core's own Inspector projection for CVEs.
 
+## Who owns what
+
+This adapter turns what TAP's AWS collector (aws_core) put on the grid into the core's declarations, observations and
+findings. It reads no AWS account and holds no credential of its own; only two collectors make requests: the outside-in
+probe, to the provider's own public endpoints, and `site_decisions`, to the provider's decision register. The rest
+belongs to others:
+
+| Owner | Owns |
+|---|---|
+| The provider | Its tags (or the mapping from its own tag names), its decision register, the AWS scanners it turns on and pays for |
+| TAP and aws_core | Reading the AWS accounts, the credential, the grid, schedules and run records, signing the outputs |
+| aydlette-vdr-tap | Rating the findings and writing the outputs |
+| A trust center | Publishing the signed outputs. It never reads this plugin |
+
+## Quickstart
+
+[`examples/aws-provider.boot.json`](examples/aws-provider.boot.json) is a TAP boot record for a provider on AWS: the
+two plugins with exactly the plugins they read, pinned, one run configuration for aws_core's sweep and one naming the
+governed profile, and the collectors in the order they must run. TAP's `manage.py boot --profile <name> --check`
+resolves it. It pins the core's v0.6.0 and this adapter's v0.5.0, which predates the tag proposals in step 3 and a
+provider's own tags: those come with this adapter's next release, and the pin moves with it. To adopt it:
+
+1. Copy it into your TAP installation's `boot/`, set the regions, and give aws_core a read-only credential. If your
+   resources already carry your own classification tags, map them in the observer's configuration ("Your own tags").
+2. Copy the `aydlette-starter` profile under your own `profile_id`, govern it, and name it in the evaluations
+   configuration.
+3. Boot. The first run rates every finding. What is missing is rated as the worst case and listed by the coverage
+   Searches: `aydlette-aws-coverage` proposes tags for each resource an observer saw (section 5), and `aydlette-coverage`
+   gives a check register to fill in.
+4. Tag the resources in your IaC, publish the decided check register, and point `aydlette_vdr:check_records` at it.
+   Each rerun decides more findings on evidence.
+
+Add a scanner plugin for CVE findings beyond Amazon Inspector: the method rates every open finding in
+`compliance_core`. grype's are tested with it (aydlette-vdr-tap's `test_grid_grype.py`); grype writes no detection time
+or severity, so those findings' clocks start at first evaluation and their impact is the worst case until vuln_mosaic
+fills the advisory's vector.
+
 ## 1. Declare: the tag schema
 
 Set these in the same Terraform or CloudFormation that creates the resource (`tags.py`).
@@ -72,6 +109,29 @@ which the method reads as critical. The declaration's note says so. A value outs
 
 Resources sharing a `Component` that disagree on intent or data class get no intent or data (G5) and a note naming the
 disagreement.
+
+### Your own tags
+
+A provider that already tags its resources need not retag them. The observer's configuration names your tag key for
+any schema key, and maps your values onto the schema's:
+
+```json
+{"tag_schema": {
+  "keys":   {"DataSensitivity": "data-classification", "MissionCriticality": "tier"},
+  "values": {"DataSensitivity": {"Confidential": "pii", "Public": "public"},
+             "MissionCriticality": {"Tier 1": "critical", "Tier 2": "high"}}
+}}
+```
+
+A renamed key is read only under your name. Values match without regard to case. A value you don't map is read as it
+stands: the schema's own values always work, and anything else is refused and reported (G5), never matched to the
+nearest one. Each declaration's note names every key and value read through the mapping. `aydlette-aws-coverage` reads
+tags under the same mapping, and its proposals name your keys.
+
+The observer is configurable, so TAP lets no plugin seed its configuration: a boot record gives it one under
+`configurations`, with settings `{}` for the schema's own names (see `examples/aws-provider.boot.json`). The observer
+reads every account on the grid in one run, so give it exactly one configuration. With more than one it refuses to
+run, since each run would delete the declarations the other wrote.
 
 ## 2. Observe: inside-out rules
 
@@ -121,12 +181,21 @@ precondition is a credential: the finding is LEV if any holder has an open LEV f
 | Resource | Holders | Rule |
 |---|---|---|
 | IAM role | every principal its trust policy names: a user or role by ARN, or the resources aws_core shows assuming it through a trusted service | iam-role-trust |
-| Customer-managed policy | the users and roles it is attached to, and whoever holds those roles; one observation with no holder when it is attached to nothing | iam-policy-attachments |
+| Customer-managed policy | the users, roles and groups it is attached to, a group standing for its members; one observation with no holder when nobody holds it | iam-policy-attachments |
 
-Only a complete answer is emitted. A role that trusts an identity provider (a GitHub OIDC role, for example), an
-account, a wildcard, or a service with no assuming resource on the grid (every service-linked role) gets no observation,
-and neither does a policy attached to a group or one whose attachments on the grid do not match its AttachmentCount. A
-finding on such a role or policy stays LEV. Holders from S3, KMS and DynamoDB resource policies are not read.
+Both are also held by every user, role or group whose own identity policies, attached or inline, allow an action that
+changes the role or policy or acts through it (`iam:PassRole`, `iam:CreatePolicyVersion`), and by whoever holds a holder.
+Conditions and Deny statements are not read, which can only add holders.
+
+Only a complete answer is emitted, and this needs aws_core 0.11.1 or later. While any user's, role's or group's
+permissions were not all read, no role or policy gets an answer, and the run names each one and the reason. An
+AWS-managed policy is such a reason: aws_core does not collect its document, and every service-linked role carries one.
+A role GitHub Actions can assume is held by the repository its trust policy names, when github_core (optional) has put
+that repository on the grid with its code scanning and Dependabot alerts read. Who can change the repository is not read.
+A role that trusts any other identity provider, or a repository that is not there, an account, a wildcard, or a service with no
+assuming resource on the grid gets no observation, and neither does anything it holds, or a policy whose attachments on
+the grid do not match its AttachmentCount. A finding on such a role or policy stays LEV. Holders from S3, KMS and
+DynamoDB resource policies are not read.
 
 ## 3. Observe: outside-in
 
@@ -156,8 +225,9 @@ nothing declares: such a resource is not reachable only when both observers clea
 
 Not covered here: flow telemetry such as VPC Flow Logs, and Network Access Analyzer findings, which aws_core stores only as raw JSON today.
 
-Known gap: the collector only adds and updates nodes. When a tag or resource is removed, its declaration, flow or
-observation stays on the grid until it is retired. Observations go stale and fail G7, but declarations and flows do not.
+When a tag or resource is removed, the next observer run deletes the declaration and declared flows it gave, and a
+resource that leaves a `Component` stops being declared by it. Inside-out and outside-in observations of a removed
+resource are not deleted; they go stale and fail G7.
 
 ## 4. Findings
 
@@ -208,6 +278,12 @@ The Search `aydlette-aws-coverage` adds what only the AWS side knows to aydlette
 * **Tags by resource type.** For each aws_core type: resources, how many an observer rule covers, how many carry
   declaring tags, and how many carry each tag in the schema. A tag the adapter defaults shows here, though not in the
   core Search. A missing `AgencyScope`, for example, is read as many agencies.
+* **Tag proposals.** For each resource an observer looked at that carries no declaring tag: the tags to add, as a map
+  and a Terraform `tags` block. `ExposureIntent` is what the fresh observations alone show, the reading the method
+  already gives an undeclared resource; with no such reading it is a placeholder. `DataSensitivity`,
+  `MissionCriticality` and `AgencyScope` are placeholders naming their values, which the parser refuses if applied
+  unedited. The free-text tags (`ExposureRationale`, `DataClassifiedBy`, `CriticalityJudgedBy`) are named under
+  `also_set` and left out, because any text would read as an answer. A person completes and applies them.
 * **AWS sources.** For IAM Access Analyzer, Config (recorder and conformance packs), Security Hub, GuardDuty, Inspector,
   VPC Flow Logs, Network Access Analyzer and Organizations tag policies: whether each is on in the account (aws_core holds
   a node for it), and whether this adapter reads it yet.

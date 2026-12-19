@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime
+from types import MappingProxyType
 from typing import Any
 
 from . import observe, tags
@@ -33,13 +36,25 @@ def build_document(
     resources: list[observe.Resource],
     edges: list[observe.Edge],
     now: datetime,
-    prefix: str = "",
+    schema: tags.TagSchema | None = None,
     earlier_access: dict[str, str] | None = None,
     analyzer: list[observe.Found] | None = None,
+    inline_listed: frozenset[str] = frozenset(),
+    repositories: Mapping[str, observe.Resource] = MappingProxyType({}),
+    earlier_declarations: Mapping[str, str] = MappingProxyType({}),
+    earlier_flows: Mapping[str, str] = MappingProxyType({}),
+    earlier_members: Mapping[tuple[str, str], str] = MappingProxyType({}),
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The GRIFT batch and the run's counts. Pure apart from the inputs. `earlier_access` maps the observation key of
     each access observation an earlier run wrote to its entity id: one this run does not write again is deleted.
-    `analyzer` is IAM Access Analyzer's answers (`observe.analyzer_paths`), written beside the rules' own."""
+    `earlier_declarations` and `earlier_flows` do the same for declarations (by declaration key) and declared flows (by
+    flow key), and `earlier_members` maps (declaration key, resource entity id) to the id of the `DECLARES_COMPONENT`
+    edge an earlier run wrote: a tag or resource that is gone takes its declaration, flow or membership with it.
+    `analyzer` is IAM Access Analyzer's answers (`observe.analyzer_paths`), written beside the rules' own.
+    `inline_listed` is the principals whose inline policies aws_core listed to the end (`observe.access_unread`).
+    `repositories` is the GitHub repositories on the grid whose alerts were read, by lower-case full name. `schema` is
+    the provider's own tag names and values (`tags.TagSchema`); by default the tag schema's own."""
+    schema = schema or tags.TagSchema()
     stamp = now.isoformat()
     nodes: list[dict[str, Any]] = []
     out_edges: list[dict[str, Any]] = []
@@ -55,9 +70,11 @@ def build_document(
     groups: dict[str, list[observe.Resource]] = defaultdict(list)
     parsed: dict[str, tags.TagDeclaration] = {}
     for r in resources:
-        if not tags.declares(r.tags, prefix):
+        mapped, read_through = schema.apply(r.tags)
+        if not tags.declares(mapped):
             continue
-        d = tags.parse(r.tags, prefix, r.entity_type)
+        d = tags.parse(mapped, "", r.entity_type)
+        d.notes.extend(read_through)
         parsed[r.entity_id] = d
         groups[d.component or r.arn or r.entity_id].append(r)
     # Where the resources of one component disagree, each field takes the answer that cannot lower a rating. An intent or
@@ -193,18 +210,32 @@ def build_document(
         )
         counts["flows"] += 1
 
-    if not observe.IDENTITY_POLICIES_COLLECTED:
+    # No access answer while a principal's permissions were not all read: the run says how many roles and policies
+    # that leaves unanswered, and why.
+    access_unread = observe.access_unread(resources, edges, inline_listed)
+    if access_unread:
         counts["access_withheld"] = sum(
             1 for r in resources if r.entity_type in (observe.AWS + "iam_role", observe.AWS + "iam_policy")
         )
-    for found in observe.access_holders(resources, edges):
+    access = observe.access_holders(resources, edges, inline_listed, repositories)
+    # Every observation on a target carries the oldest read among all its holders: they go stale together. Were one
+    # holder's to age out first, the rest would read as the complete list.
+    read_by = {r.entity_id: r.observed_at for r in (*resources, *repositories.values())}
+    oldest: dict[str, datetime] = {}
+    for found in access:
+        for at in (read_by.get(found.target), read_by.get(found.source or "")):
+            if at is not None:
+                oldest[found.target] = min(at, oldest.get(found.target, at))
+    for found in access:
+        if found.target in oldest:
+            found = replace(found, extra={**found.extra, "observed_at": oldest[found.target].isoformat()})
         dst, holder = by_id.get(found.target), by_id.get(found.source or "")
         target_key = (dst.arn if dst else None) or found.target
         holder_key = ((holder.arn if holder else None) or found.source) if found.source else ""
         observation(found, f"{target_key}|access|{holder_key}")
         counts["access_holders" if found.path_found else "access_no_holder"] += 1
-    # An access answer an earlier run gave and this one does not is deleted, not left to age out: while identity policies
-    # are withheld, an old answer could still let a decided credential record clear a finding (REQ-LEV-11).
+    # An access answer an earlier run gave and this one does not is deleted, not left to age out: once answers are
+    # withheld, an old one could still let a decided credential record clear a finding (REQ-LEV-11).
     written = {n["node"]["observation_key"] for n in nodes if n["entity"]["entity_type"] == OBSERVATION}
     retired = [
         {"entity_id": eid, "entity_type": OBSERVATION, "reason": "the observer no longer gives this access answer"}
@@ -212,6 +243,29 @@ def build_document(
         if key not in written
     ]
     counts["access_retired"] = len(retired)
+    # Declarations, declared flows and memberships the tags no longer give are deleted too (a deleted node takes its
+    # edges with it). Without this a removed tag would keep declaring its component until someone cleaned the grid.
+    declared = {n["node"]["declaration_key"] for n in nodes if n["entity"]["entity_type"] == DECLARATION}
+    flowed = {n["node"]["flow_key"] for n in nodes if n["entity"]["entity_type"] == FLOW}
+    retired += [
+        {"entity_id": eid, "entity_type": DECLARATION, "reason": "no resource carries these declaring tags any more"}
+        for key, eid in sorted(earlier_declarations.items())
+        if key not in declared
+    ] + [
+        {"entity_id": eid, "entity_type": FLOW, "reason": "no ReceivesFrom tag declares this flow any more"}
+        for key, eid in sorted(earlier_flows.items())
+        if key not in flowed
+    ]
+    memberships = {(e["from_key"]["key"]["declaration_key"], e["to_entity_id"])
+               for e in (x["edge"] for x in out_edges) if e["edge_type"] == "DECLARES_COMPONENT__aydlette_vdr"}  # fmt: skip
+    left = [
+        {"entity_id": eid, "entity_type": "edge", "reason": "the resource no longer belongs to this component"}
+        for (key, rid), eid in sorted(earlier_members.items())
+        if key in declared and (key, rid) not in memberships
+    ]
+    counts["declarations_retired"] = sum(1 for r in retired if r["entity_type"] == DECLARATION)
+    counts["flows_retired"] = sum(1 for r in retired if r["entity_type"] == FLOW)
+    counts["members_retired"] = len(left)
 
     counts["declared_but_no_rule"] = sum(uncovered.values())
     title = f"AWS observer ({counts['declarations']} declarations, {counts['paths_found'] + counts['no_path']} paths, {counts['flows']} flows)"
@@ -234,7 +288,7 @@ def build_document(
                     "(no AWS call).",
                     "description_json": {
                         "format": "tap.aydlette_vdr_aws.run-v0",
-                        "data": {**counts, "uncovered_declared_types": dict(uncovered)},
+                        "data": {**counts, "uncovered_declared_types": dict(uncovered), "access_unread": access_unread},
                     },
                 },
                 "nodes": nodes,
@@ -242,14 +296,14 @@ def build_document(
             }
         ],
     }
-    if retired:
+    if retired or left:
         doc["batches"][0]["deletes"] = {
             "on_missing": "ignore",
             "on_tombstoned": "ignore",
-            "edges": [],
+            "edges": left,
             "nodes": retired,
         }
-    return doc, {**counts, "uncovered_declared_types": dict(uncovered)}
+    return doc, {**counts, "uncovered_declared_types": dict(uncovered), "access_unread": access_unread}
 
 
 OUTSIDE_IN_BATCH_SOURCE = "plugins.aydlette_vdr_aws.collectors.outside_in"

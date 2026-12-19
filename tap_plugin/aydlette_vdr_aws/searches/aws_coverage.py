@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 from collections import Counter
+from datetime import UTC, datetime
 from typing import Any
 
 from django.apps import apps
+from tap_plugin.aydlette_vdr.method import reconcile as rc
 from tap_plugin.aydlette_vdr.searches.pain import load_reconcile_inputs
 
 from tap_grid.gryphon import read_scope
 from tap_grid.models import BaseModel, Search
 
 from .. import coverage
-from ..collectors.aws_observer.collector import load_resources
+from ..collectors.aws_observer.collector import load_resources, load_tag_schema
 from ..observe import AWS
 
 INPUT_SCHEMA: dict[str, Any] = {"type": "object", "additionalProperties": False, "required": [], "properties": {}}
@@ -42,9 +44,11 @@ def aydlette_aws_coverage(
     if inputs:
         raise ValueError(f"unknown input {', '.join(sorted(inputs))}")
     resources, _ = load_resources(db_alias=db_alias)
-    _, observations, _ = load_reconcile_inputs({}, db_alias=db_alias)
+    merged, observations, flows = load_reconcile_inputs({}, db_alias=db_alias)
     observed = {o.target for o in observations} | {o.source for o in observations if o.source}
-    rows = coverage.tag_rows(resources, observed)
+    intents = rc.observed_intents(observed, merged, observations, flows, now=datetime.now(UTC))
+    schema, schema_warnings = load_tag_schema(db_alias=db_alias)
+    rows = coverage.tag_rows(resources, observed, schema)
     counts = node_counts(db_alias=db_alias)
     in_scope = [r for r in rows if r["observed"]]
     totals = {
@@ -61,6 +65,9 @@ def aydlette_aws_coverage(
             "totals": totals,
             "aws_sources": coverage.source_rows(counts, coverage.inspector_regions(resources)),
             "tag_fields": coverage.TAG_KEYS,
+            # Proposals for a person to complete and put in the resource's IaC: never a declaration as they stand.
+            "tag_proposals": coverage.tag_proposals(resources, intents, observed, schema),
+            "tag_schema": {"keys": dict(schema.keys), "values": {k: dict(v) for k, v in schema.values.items()}},
         },
-        "warnings": {},
+        "warnings": {"tag_schema": schema_warnings} if schema_warnings else {},
     }

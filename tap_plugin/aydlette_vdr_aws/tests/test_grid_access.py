@@ -40,15 +40,19 @@ class Account:
         self.ids["fn"] = self.node("aws_core__aws_lambda", {
             "name": "fixture-fn", "function_arn": FN_ARN, "tags": dict(INTERNAL), "configuration": {}})  # fmt: skip
         self.ids["role"] = self.node("aws_core__aws_iam_role", {
-            "name": "fixture-exec", "role_arn": ROLE_ARN, "tags": dict(INTERNAL), "configuration": {
+            "name": "fixture-exec", "role_arn": ROLE_ARN, "tags": dict(INTERNAL),
+            "attached_policy_arns": [POLICY_ARN], "configuration": {
                 "Arn": ROLE_ARN, "AssumeRolePolicyDocument": {"Version": "2012-10-17", "Statement": [
                     {"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"},
                      "Action": "sts:AssumeRole"}]}}})  # fmt: skip
         self.ids["policy"] = self.node("aws_core__aws_iam_policy", {
             "name": "fixture-decrypt-all", "policy_arn": POLICY_ARN, "tags": dict(INTERNAL),
+            "policy_document": {"Version": "2012-10-17", "Statement": [
+                {"Effect": "Allow", "Action": "kms:Decrypt", "Resource": "*"}]},
             "configuration": {"Arn": POLICY_ARN, "AttachmentCount": 1}})  # fmt: skip
         self.ids["user"] = self.node("aws_core__aws_iam_user", {
             "name": "fixture-operator", "user_arn": USER_ARN, "login_profile_exists": True, "tags": dict(INTERNAL),
+            "attached_policy_arns": [],
             "configuration": {"Arn": USER_ARN}})  # fmt: skip
         self.edge(self.ids["fn"], self.ids["role"], "ASSUMES_ROLE__aws_core")
         self.edge(self.ids["role"], self.ids["policy"], "ATTACHES_POLICY__aws_core")
@@ -66,19 +70,54 @@ class Account:
 
         create_edge(Entity.objects.get(pk=a), Entity.objects.get(pk=b), etype, {})
 
+    def aws_core_run(self, listed: dict[str, bool] | None, config: str = "config-a") -> None:
+        """One aws_core run's lifecycle batch. `listed` is each principal whose inline policies it listed and whether
+        the listing reached the end, recorded through TAP's own recorder; None records no statement at all."""
+        from tap_cares.services import LIFECYCLE_BATCH_SOURCE
+        from tap_grid.batch import close_batch, create_batch
+        from tap_grid.completeness import record_completeness
+
+        written = close_batch(create_batch(source=SOURCE, name="fixture collection"))
+        run = create_batch(
+            source=LIFECYCLE_BATCH_SOURCE,
+            name="fixture run",
+            metadata={"collector": {"registry_key": "aws_core:boto3"}, "run_configuration": {"entity_id": config}},
+        )
+        at = NOW.isoformat()
+        if listed is not None:
+            record_completeness(run, [
+                {"relation": "iam.inline_policies", "filter": None, "edge_type": "HOLDS_INLINE_POLICY__aws_core",
+                 "subject": self.ids[who], "interval": {"first": at, "last": at}, "scope_authorized": True,
+                 "enumeration_complete": whole, "source_consistent": "unknown", "source_promise": None,
+                 "filter_control": None, "count_observed": None, "count_reported": None, "admitted": whole,
+                 "applied_batches": [str(written.entity_id)],
+                 "reasons": {"source_consistent": "no promise"} | ({} if whole else {
+                     "enumeration_complete": "AccessDenied", "admitted": "AccessDenied"})}
+                for who, whole in listed.items()
+            ])  # fmt: skip
+        close_batch(run)
+
     def observe(self) -> dict[str, Any]:
         from tap_grid.grift import grift_import
         from tap_grid.grift.upgrade import build_header
 
         from ..build import build_document
-        from ..collectors.aws_observer.collector import load_earlier_access, load_resources
+        from ..collectors.aws_observer.collector import (
+            load_earlier_access,
+            load_inline_listed,
+            load_repositories,
+            load_resources,
+        )
 
         from tap_grid.models import Entity
 
         # aws_core read these resources at the fixture's clock, not at the wall-clock time the nodes were written.
         Entity.objects.filter(entity_type__startswith="aws_core__").update(last_observed_at=NOW - timedelta(hours=1))
         resources, edges = load_resources()
-        doc, counts = build_document(resources, edges, NOW - timedelta(hours=1), earlier_access=load_earlier_access())
+        doc, counts = build_document(
+            resources, edges, NOW - timedelta(hours=1), earlier_access=load_earlier_access(),
+            inline_listed=load_inline_listed(), repositories=load_repositories(),
+        )  # fmt: skip
         doc["metadata"] = build_header(doc)
         result = grift_import(doc)
         assert result.success, result.errors
@@ -137,7 +176,7 @@ def test_a_seeded_proposal_is_published_and_not_in_force(acct: Account):
 
 @pytest.mark.spec("req-aydlette-vdr-aws-access-7")
 def test_without_identity_policies_a_decided_credential_record_stays_lev(acct: Account):
-    counts = acct.observe()
+    counts = acct.observe()  # no aws_core run listed anyone's inline policies
     assert not counts.get("access_holders") and counts["access_withheld"] >= 2
     acct.decide("KMS.1")
     acct.finding("policy", "KMS.1")
@@ -146,9 +185,8 @@ def test_without_identity_policies_a_decided_credential_record_stays_lev(acct: A
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-access-7")
-def test_access_answers_an_earlier_run_gave_are_deleted_once_withheld(acct: Account, monkeypatch):
+def test_access_answers_an_earlier_run_gave_are_deleted_once_withheld(acct: Account):
     from tap_plugin.aydlette_vdr.models import Observation
-    from tap_plugin.aydlette_vdr_aws import observe
 
     def live_access() -> int:
         from tap_grid.gryphon import read_scope
@@ -156,12 +194,10 @@ def test_access_answers_an_earlier_run_gave_are_deleted_once_withheld(acct: Acco
         rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, Observation, db_alias="default")
         return rel.filter(source="aydlette_vdr_aws", kind="access").count()
 
-    monkeypatch.setattr(
-        observe, "IDENTITY_POLICIES_COLLECTED", True
-    )  # an earlier run, before the answers were withheld
+    acct.aws_core_run({"role": True, "user": True})
     acct.observe()
     assert live_access() > 0
-    monkeypatch.setattr(observe, "IDENTITY_POLICIES_COLLECTED", False)
+    acct.aws_core_run({"role": True, "user": False})  # the next run could not list the user's inline policies
     counts = acct.observe()
     assert live_access() == 0 and counts["access_retired"] > 0
     acct.decide("KMS.1")
@@ -171,10 +207,8 @@ def test_access_answers_an_earlier_run_gave_are_deleted_once_withheld(acct: Acco
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-access-6")
-def test_a_decided_record_is_checked_against_the_holders_the_observer_found(acct: Account, monkeypatch):
-    from tap_plugin.aydlette_vdr_aws import observe
-
-    monkeypatch.setattr(observe, "IDENTITY_POLICIES_COLLECTED", True)  # as once aws_core collects them
+def test_a_decided_record_is_checked_against_the_holders_the_observer_found(acct: Account):
+    acct.aws_core_run({"role": True, "user": True})
     counts = acct.observe()
     assert counts["access_holders"] == 3  # the role is held by the function; the policy by the role and the function
     acct.decide("KMS.1")
@@ -186,6 +220,59 @@ def test_a_decided_record_is_checked_against_the_holders_the_observer_found(acct
     acct.finding("fn", "Lambda.7")
     row = acct.rows()["policy|KMS.1"]
     assert row["lev"] and row["check"]["met_by"] == {"component": acct.ids["fn"], "finding": acct.ids["fn|Lambda.7"]}
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-11")
+def test_the_inline_listings_that_reached_the_end_are_read_from_each_configurations_last_run(acct: Account):
+    from ..collectors.aws_observer.collector import load_inline_listed
+
+    role, user = acct.ids["role"], acct.ids["user"]
+    assert load_inline_listed() == frozenset()
+    acct.aws_core_run({"role": True, "user": False})
+    assert load_inline_listed() == {role}  # the user's listing was denied
+    acct.aws_core_run({"user": True}, config="config-b")
+    assert load_inline_listed() == {role, user}  # one account per configuration: both last runs count
+    acct.aws_core_run({"user": True})
+    assert load_inline_listed() == {user}  # config-a's last run says nothing of the role; its older answer is dropped
+    acct.aws_core_run(None)
+    acct.aws_core_run(None, config="config-b")
+    assert load_inline_listed() == frozenset()  # a last run with no statement
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-access-14")
+def test_a_github_repository_is_a_holder_only_once_both_its_alert_sources_were_read(acct: Account):
+    pytest.importorskip(
+        "tap_plugin.github_core", reason="github_core is optional: no repository is a holder without it"
+    )
+    from tap_grid.services import patch_node
+
+    from ..collectors.aws_observer.collector import load_repositories
+
+    arn = f"arn:aws:iam::{ACCOUNT}:role/fixture-deploy"
+    acct.ids["deploy"] = acct.node("aws_core__aws_iam_role", {
+        "name": "fixture-deploy", "role_arn": arn, "tags": dict(INTERNAL), "attached_policy_arns": [],
+        "configuration": {"Arn": arn, "AssumeRolePolicyDocument": {"Version": "2012-10-17", "Statement": [
+            {"Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity",
+             "Principal": {"Federated": f"arn:aws:iam::{ACCOUNT}:oidc-provider/token.actions.githubusercontent.com"},
+             "Condition": {"StringLike": {
+                 "token.actions.githubusercontent.com:sub": "repo:Example/App:environment:prod"}}}]}}})  # fmt: skip
+    acct.ids["repo"] = acct.node("github_core__github_repository", {
+        "full_name": "example/App", "code_scanning_observability": "observed"})  # fmt: skip
+    acct.aws_core_run({"role": True, "user": True, "deploy": True})
+    acct.decide("KMS.1")
+    acct.finding("deploy", "KMS.1")
+    for state in ("", "unobservable", "not_enabled"):  # nobody looked at its dependencies: its silence says nothing
+        assert patch_node(acct.ids["repo"], {"dependabot_observability": state}).success
+        assert load_repositories() == {}, state
+    acct.observe()
+    assert acct.rows()["deploy|KMS.1"]["lev"]
+    assert patch_node(acct.ids["repo"], {"dependabot_observability": "observed"}).success
+    assert {name: r.entity_id for name, r in load_repositories().items()} == {"example/app": acct.ids["repo"]}
+    acct.observe()
+    row = acct.rows()["deploy|KMS.1"]
+    assert not row["lev"], row["lev_basis"]  # its one holder has no open finding
+    acct.finding("repo", "CodeScanning.1")  # no check record decides it, so it is LEV
+    assert acct.rows()["deploy|KMS.1"]["lev"]
 
 
 @pytest.mark.spec("req-aydlette-vdr-aws-inside-out-13")

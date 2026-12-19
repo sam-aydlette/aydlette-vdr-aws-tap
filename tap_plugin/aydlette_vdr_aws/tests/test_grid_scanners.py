@@ -145,3 +145,35 @@ def test_findings_with_no_declared_resource_take_the_worst_case_from_either_sour
     runtime = r[C_RUNTIME_ORDERS]
     assert runtime["resolved"] and runtime["lev"] and runtime["lev_basis"] == "no check record in force (fail-safe)"
     assert runtime["band_basis"] == "severity fallback (medium)"
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-batch-5")
+def test_two_accounts_on_one_grid_keep_their_own_declarations_observations_and_ratings(tmp_path: Path):
+    from tap_plugin.aydlette_vdr.searches.pain import aydlette_pain
+
+    # Account B has a function with the same name as account A's public-backed one, declared internal, and the same
+    # Security Hub check failing on it. Nothing may cross between them: not the declaration, not A's declared flow from
+    # its API, not an observation, not a finding.
+    by_arn = a.build_resources()
+    b = a.add_second_account()
+    a.observe()
+    a.store_securityhub(by_arn)
+    out = aydlette_pain(
+        None, {"fedramp_class": "c", "profile_id": "aydlette-starter", "now": a.NOW.isoformat()}, db_alias="default"
+    )  # type: ignore[arg-type]
+    fn_a = str(by_arn[a.fn_arn(a.ORDERS)].pk)
+    lambda2 = {r["component_id"]: r for r in out["rows"] if r["vuln_id"] == "aws-securityhub:Lambda.2"}
+    assert set(lambda2) == {fn_a, str(b.pk)}
+    ra, rb = lambda2[fn_a], lambda2[str(b.pk)]
+    assert (ra["irv_basis"], ra["criticality"], ra["agency_scope"]) == ("declared public-backed", "critical", "many")
+    assert (rb["irv"], rb["irv_basis"], rb["agency_scope"]) == (False, "declared internal", "one")
+    comps = out["info"]["components"]
+    # A's declared flow from its API reaches A's function only; B's observations are about B's function only.
+    assert [f["sender"] for f in comps[fn_a]["declared_flows_in"]] == [str(by_arn[a.API_ARN].pk)]
+    assert comps[str(b.pk)]["declared_flows_in"] == []
+    assert comps[str(b.pk)]["declared"]["exposure_intent"] == "internal"
+    obs_a, obs_b = comps[fn_a]["observations"], comps[str(b.pk)]["observations"]
+    assert obs_a and obs_b
+    assert all(a.ACCOUNT_B in o["id"] for o in obs_b) and not any(a.ACCOUNT_B in o["id"] for o in obs_a), obs_b
+    # Each is named by its own ARN.
+    assert out["info"]["names"][str(b.pk)]["natural_key"] == a.fn_arn_b(a.ORDERS)

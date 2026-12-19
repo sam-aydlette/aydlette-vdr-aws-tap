@@ -95,3 +95,109 @@ def test_a_service_node_without_configuration_still_shows_its_source_as_on():
     sources = {s["source"]: s for s in out["info"]["aws_sources"]}
     assert sources["security_hub"]["on"] is True and sources["security_hub"]["nodes"] == 1
     assert sources["guardduty"]["on"] is False
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-coverage-5")
+def test_tag_proposals_fill_only_what_the_observations_show_and_never_decide():
+    from tap_plugin.aydlette_vdr_aws import tags
+
+    rs = [
+        R("lambda", "seen-public"),
+        R("s3_bucket", "seen-nothing"),
+        R("lambda", "declared", {"ExposureIntent": "internal", "DataSensitivity": "internal"}),
+        R("iam_role", "unobserved"),
+    ]
+    out = coverage.tag_proposals(
+        rs, {"seen-public": "public-edge"}, observed={"seen-public", "seen-nothing", "declared"}
+    )
+    # Only observed resources with no declaring tag get a proposal.
+    assert [p["name"] for p in out] == ["seen-public", "seen-nothing"]
+    public, unknown = out
+    assert public["tags"]["ExposureIntent"] == "public-edge" and public["observed_intent"] == "public-edge"
+    assert unknown["tags"]["ExposureIntent"].startswith("TODO") and unknown["observed_intent"] is None
+    assert public["terraform"].startswith('tags = {\n  ExposureIntent = "public-edge"\n')
+    # Applied unedited, every placeholder is refused by the parser: no data class (G5), and the tier and scope read as
+    # the worst case.
+    for p in out:
+        d = tags.parse(p["tags"], "", AWS + p["entity_type"])
+        assert d.data == [] and d.criticality is None and d.agency_scope is None and len(d.problems) >= 3
+        # The free-text tags are named, not filled: a placeholder would read as an answer.
+        assert (d.exposure_rationale, d.classified_by, d.criticality_judged_by) == (None, None, None)
+        assert set(p["also_set"]) == {"ExposureRationale", "DataClassifiedBy", "CriticalityJudgedBy"}
+    assert tags.parse(unknown["tags"], "", AWS + "s3_bucket").exposure_intent is None
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-coverage-5")
+@pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+def test_the_search_proposes_tags_from_the_observations_on_the_grid():
+    from datetime import UTC, datetime, timedelta
+
+    from tap_grid.models import Entity
+    from tap_grid.services import create_edge, create_node
+
+    from tap_plugin.aydlette_vdr_aws.searches.aws_coverage import aydlette_aws_coverage
+
+    def node(etype: str, payload: dict) -> str:
+        made = create_node(etype, payload)
+        assert made.success, made.errors
+        return str(made.entity_id)
+
+    seen = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    fns = {}
+    for name, found in (("quiet-fn", False), ("open-fn", True)):
+        arn = f"arn:aws:lambda:us-east-2:111122223333:function:{name}"
+        fns[name] = node("aws_core__aws_lambda", {"name": name, "function_arn": arn, "configuration": {}})
+        for observer in ("inside-out", "outside-in"):
+            o = node("aydlette_vdr__observation", {
+                "source": "fixture", "observation_key": f"{name}|{observer}", "observer": observer,
+                "kind": "internet-path", "path_found": found, "observed_at": seen, "method": "fixture",
+                "evidence": "fixture", "allowlisted": False if observer == "outside-in" else None})  # fmt: skip
+            create_edge(
+                Entity.objects.get(pk=o), Entity.objects.get(pk=fns[name]), "OBSERVES_COMPONENT__aydlette_vdr", {}
+            )
+    out = aydlette_aws_coverage(None, {}, db_alias="default")  # type: ignore[arg-type]
+    proposed = {p["name"]: p for p in out["info"]["tag_proposals"]}
+    assert set(proposed) == {"quiet-fn", "open-fn"}
+    # Both observers found no path: internal, the reading the method already gives it. A path: public-edge.
+    assert proposed["quiet-fn"]["tags"]["ExposureIntent"] == "internal"
+    assert proposed["open-fn"]["tags"]["ExposureIntent"] == "public-edge"
+    assert proposed["quiet-fn"]["arn"].endswith(":function:quiet-fn")
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-tags-11")
+@pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+def test_coverage_reads_tags_and_proposes_them_under_the_observers_tag_schema():
+    from tap_auth.actors import BOOTLOADER, acting_as, get_builtin_actor
+    from tap_cares.registry import reconcile_collector_nodes
+    from tap_cares.services.run_configuration import create_run_configuration
+    from tap_grid.services import create_node
+
+    from tap_plugin.aydlette_vdr_aws.collectors.aws_observer.collector import REGISTRY_KEY
+    from tap_plugin.aydlette_vdr_aws.searches.aws_coverage import aydlette_aws_coverage
+
+    for name, tagset in (("mapped-fn", {"data class": "Confidential"}), ("bare-fn", None)):
+        made = create_node("aws_core__aws_lambda", {"name": name, "configuration": {}, "tags": tagset,
+                                                    "function_arn": f"arn:aws:lambda:us-east-2:111122223333:function:{name}"})  # fmt: skip
+        assert made.success, made.errors
+    # No configuration of the observer yet: the schema's own names, and the Search says why.
+    out = aydlette_aws_coverage(None, {}, db_alias="default")  # type: ignore[arg-type]
+    assert out["warnings"]["tag_schema"] == [
+        "the AWS observer has 0 configurations, not one: tags are read under the schema's own names"
+    ]
+    reconcile_collector_nodes()
+    schema = {"keys": {"DataSensitivity": "data class"}, "values": {"DataSensitivity": {"confidential": "pii"}}}
+    with acting_as(get_builtin_actor(BOOTLOADER)):
+        create_run_configuration(component=REGISTRY_KEY, name="observer", settings={"tag_schema": schema})
+    out = aydlette_aws_coverage(None, {}, db_alias="default")  # type: ignore[arg-type]
+    assert out["warnings"] == {} and out["info"]["tag_schema"] == schema
+    (row,) = out["rows"]
+    # The provider's tag counts as the schema's DataSensitivity, and declares its resource, as the observer reads it.
+    assert (row["declaring"], row["tags"]["DataSensitivity"]) == (1, 1)
+    assert "mapped-fn: no ExposureIntent or InternetReachable tag" in row["problems"]
+    # A proposal names each tag as the provider does; Terraform quotes a key HCL cannot take bare.
+    fns = [R("lambda", "bare-fn")]
+    from tap_plugin.aydlette_vdr_aws import tags
+
+    (p,) = coverage.tag_proposals(fns, {}, {"bare-fn"}, tags.TagSchema(**schema))
+    assert "data class" in p["tags"] and "DataSensitivity" not in p["tags"]
+    assert '\n  "data class" = "TODO: public internal pii cui pii+cui"\n' in p["terraform"]
