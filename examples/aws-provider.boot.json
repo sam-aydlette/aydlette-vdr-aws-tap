@@ -52,7 +52,7 @@
       {
         "slug": "aydlette_vdr_aws",
         "enabled": true,
-        "source": {"type": "git", "url": "https://github.com/sam-aydlette/aydlette-vdr-aws-tap", "rev": "v0.5.0", "commit": "fc386ae8bfc4d46cb48eda631b59be0897b37df2"},
+        "source": {"type": "git", "url": "https://github.com/sam-aydlette/aydlette-vdr-aws-tap", "rev": "v0.6.0", "commit": "d5e12add8f8488eb427e74c1e2345c80d2fc0045"},
         "note": "Declarations from tags, the inside-out and outside-in observers, and AWS findings as the method's findings. After aws_core and aydlette_vdr."
       }
     ]
