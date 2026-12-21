@@ -34,7 +34,7 @@
       {
         "slug": "fedramp_20x_vdr",
         "enabled": true,
-        "source": {"type": "git", "url": "https://github.com/unified-systems-com/fedramp-20x-vdr-tap", "rev": "v0.5.15", "commit": "fc7b2d8b3c945dc2a383484ee852c4d6e934dea2"},
+        "source": {"type": "git", "url": "https://github.com/unified-systems-com/fedramp-20x-vdr-tap", "rev": "v0.6.0", "commit": "1827e1dd5798ef7098c893df06509f9ea012c5b0"},
         "note": "FedRAMP's timeframes as rule rows, the exposures the evaluations are of, and FedRAMP's report. After compliance_core."
       },
       {
@@ -46,13 +46,13 @@
       {
         "slug": "aydlette_vdr",
         "enabled": true,
-        "source": {"type": "git", "url": "https://github.com/sam-aydlette/aydlette-vdr-tap", "rev": "v0.6.0", "commit": "c2961d24aad1429670ed66f89aef7af8ace863ea"},
+        "source": {"type": "git", "url": "https://github.com/sam-aydlette/aydlette-vdr-tap", "rev": "v0.7.0", "commit": "1f5ed26dc2323323f60f8f13d4421654c868efae"},
         "note": "The method. After fedramp_20x_vdr and compliance_core, whose rows it reads."
       },
       {
         "slug": "aydlette_vdr_aws",
         "enabled": true,
-        "source": {"type": "git", "url": "https://github.com/sam-aydlette/aydlette-vdr-aws-tap", "rev": "v0.6.0", "commit": "d5e12add8f8488eb427e74c1e2345c80d2fc0045"},
+        "source": {"type": "git", "url": "https://github.com/sam-aydlette/aydlette-vdr-aws-tap", "rev": "v0.7.0"},
         "note": "Declarations from tags, the inside-out and outside-in observers, and AWS findings as the method's findings. After aws_core and aydlette_vdr."
       }
     ]
