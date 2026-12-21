@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0
+
+Runs on aydlette_vdr 0.7.0 and fedramp_20x_vdr 0.6.0, so the floor is now TAP 0.8.0. No change to what this adapter collects
+or writes.
+
+- Tested on the 0.7.0 stack: CI pins aydlette_vdr 0.7.0, fedramp_20x_vdr 0.6.0, compliance_core 0.9.9 and
+  computing_core 0.16.3.
+- Quickstart (`examples/aws-provider.boot.json`) installs aydlette_vdr 0.7.0 and fedramp_20x_vdr 0.6.0, so a provider
+  gets the core's analysis records: reachability handed over only where the observers back it, and every exposure
+  without such a record listed with the reason.
+- The quickstart pins this adapter by its tag (`v0.7.0`) and every other plugin by commit: a release cannot name
+  its own commit.
+
 ## 0.6.0
 
 - Access holders read aws_core's identity policy data (aws_core 0.11.1, unified-systems-com/aws-core-tap#358). A
