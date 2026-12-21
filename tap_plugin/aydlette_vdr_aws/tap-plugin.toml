@@ -1,6 +1,6 @@
 manifest_version = "0"
 plugin_version = "0.7.0"
-requires_tap = ">=0.7.1"  # the floor of aws_core 0.11.1, whose IAM policy documents the access rules read
+requires_tap = ">=0.8.0"  # aydlette_vdr 0.7.0 and fedramp_20x_vdr 0.6.0 floor it; aws_core 0.11.1 (the IAM policy documents the access rules read) needs 0.7.1
 slug = "aydlette_vdr_aws"
 name = "Aydlette VDR AWS"
 description = "The AWS adapter for the vulnerability-evidence method: declarations from resource tags, inside-out reachability and flow observations, and Security Hub control findings, derived from aws_core's nodes."

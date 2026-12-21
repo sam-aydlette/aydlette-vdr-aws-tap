@@ -2,7 +2,7 @@
 
 ## 0.7.0
 
-Runs on aydlette_vdr 0.7.0 and fedramp_20x_vdr 0.6.0 (TAP 0.8.0 or later). No change to what this adapter collects
+Runs on aydlette_vdr 0.7.0 and fedramp_20x_vdr 0.6.0, so the floor is now TAP 0.8.0. No change to what this adapter collects
 or writes.
 
 - Tested on the 0.7.0 stack: CI pins aydlette_vdr 0.7.0, fedramp_20x_vdr 0.6.0, compliance_core 0.9.9 and
