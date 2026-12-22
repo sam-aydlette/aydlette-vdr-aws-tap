@@ -64,11 +64,11 @@ class Account:
         assert made.success, (etype, made.errors)
         return str(made.entity_id)
 
-    def edge(self, a: str, b: str, etype: str) -> None:
+    def edge(self, a: str, b: str, etype: str, properties: dict[str, Any] | None = None) -> None:
         from tap_grid.models import Entity
         from tap_grid.services import create_edge
 
-        create_edge(Entity.objects.get(pk=a), Entity.objects.get(pk=b), etype, {})
+        create_edge(Entity.objects.get(pk=a), Entity.objects.get(pk=b), etype, properties or {})
 
     def aws_core_run(self, listed: dict[str, bool] | None, config: str = "config-a") -> None:
         """One aws_core run's lifecycle batch. `listed` is each principal whose inline policies it listed and whether
@@ -281,3 +281,57 @@ def test_a_console_user_tagged_internal_is_undeclared_exposure(acct: Account):
     acct.finding("user", "IAM.19")
     row = acct.rows()["user|IAM.19"]
     assert row["gates"]["G4"] and row["lev"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-aws-flows-7")
+def test_an_instance_behind_an_internet_facing_load_balancer_is_public_backed(acct: Account):
+    """No instance has a public address, so both observers say it has no direct path. The load balancer, which nothing
+    declares, is what makes the ones behind it reachable, including the one tagged internal."""
+    from tap_grid.grift import grift_import
+    from tap_grid.grift.upgrade import build_header
+
+    from .. import outside_in
+    from ..build import build_outside_in
+    from ..collectors.aws_observer.collector import load_resources
+
+    elb = f"arn:aws:elasticloadbalancing:us-east-2:{ACCOUNT}"
+    lb, listener = f"{elb}:loadbalancer/app/front/1", f"{elb}:listener/app/front/1/2"
+    rule, group = f"{elb}:listener-rule/app/front/1/2/3", f"{elb}:targetgroup/web/4"
+    acct.ids["sg"] = acct.node("aws_core__aws_security_group", {
+        "name": "web", "group_id": "sg-0fixture", "configuration": {"GroupId": "sg-0fixture", "IpPermissions": []}})  # fmt: skip
+    for name, tags in (("web", None), ("batch", None), ("tagged", dict(INTERNAL))):
+        acct.ids[name] = acct.node("aws_core__aws_ec2_instance", {
+            "name": name, "instance_id": f"i-0{name}", "private_ip": "10.0.0.5", "tags": tags,
+            "configuration": {"SecurityGroups": [{"GroupId": "sg-0fixture"}], "NetworkInterfaces": []}})  # fmt: skip
+    acct.ids["lb"] = acct.node("aws_core__aws_alb", {
+        "name": "front", "lb_arn": lb, "dns_name": "front.example.com", "scheme": "internet-facing",
+        "configuration": {"LoadBalancerArn": lb, "Scheme": "internet-facing"}})  # fmt: skip
+    acct.ids["listener"] = acct.node("aws_core__aws_elb_listener", {
+        "name": "https", "listener_arn": listener, "configuration": {"ListenerArn": listener}})  # fmt: skip
+    acct.ids["rule"] = acct.node("aws_core__aws_elasticloadbalancingv2_listener_rule", {
+        "name": "default", "elasticloadbalancingv2_listener_rule_arn": rule, "configuration": {"RuleArn": rule}})  # fmt: skip
+    acct.ids["group"] = acct.node("aws_core__aws_target_group", {
+        "name": "web", "target_group_arn": group, "configuration": {"TargetGroupArn": group}})  # fmt: skip
+    acct.edge(acct.ids["listener"], acct.ids["lb"], "LISTENS_ON_LOAD_BALANCER__aws_core")
+    acct.edge(acct.ids["listener"], acct.ids["rule"], "EVALUATES_LISTENER_RULE__aws_core")
+    acct.edge(acct.ids["rule"], acct.ids["group"], "FORWARDS_TO_TARGET_GROUP__aws_core", {"route_id": rule})
+    for name in ("web", "tagged"):
+        acct.edge(acct.ids["group"], acct.ids[name], "ROUTES_TO_TARGET__aws_core", {"port": 443})
+    acct.observe()
+    resources, edges = load_resources()
+    found, unanswered = outside_in.observe_all(resources, edges, prober=lambda target: outside_in.Reply(status=200))
+    assert not unanswered, unanswered
+    doc = build_outside_in(resources, found, NOW - timedelta(hours=1), allowlisted=False)
+    doc["metadata"] = build_header(doc)
+    result = grift_import(doc)
+    assert result.success, result.errors
+
+    acct.finding("web", "EC2.8")
+    acct.finding("batch", "EC2.8")
+    acct.finding("tagged", "EC2.8")
+    rows = acct.rows()
+    web, batch = rows["web|EC2.8"], rows["batch|EC2.8"]
+    assert (web["irv"], web["irv_basis"]) == (True, "nothing declared: observed public-backed")
+    assert (batch["irv"], batch["irv_basis"]) == (False, "nothing declared: no path observed")
+    tagged = rows["tagged|EC2.8"]
+    assert tagged["gates"]["G4"] and (tagged["irv"], tagged["irv_basis"]) == (True, "undeclared exposure (G4)")

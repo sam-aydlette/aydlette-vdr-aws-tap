@@ -46,13 +46,13 @@
       {
         "slug": "aydlette_vdr",
         "enabled": true,
-        "source": {"type": "git", "url": "https://github.com/sam-aydlette/aydlette-vdr-tap", "rev": "v0.7.0", "commit": "1f5ed26dc2323323f60f8f13d4421654c868efae"},
+        "source": {"type": "git", "url": "https://github.com/sam-aydlette/aydlette-vdr-tap", "rev": "v0.7.1", "commit": "3cc0670756bd40663df3b773ab2afa2627511823"},
         "note": "The method. After fedramp_20x_vdr and compliance_core, whose rows it reads."
       },
       {
         "slug": "aydlette_vdr_aws",
         "enabled": true,
-        "source": {"type": "git", "url": "https://github.com/sam-aydlette/aydlette-vdr-aws-tap", "rev": "v0.7.0"},
+        "source": {"type": "git", "url": "https://github.com/sam-aydlette/aydlette-vdr-aws-tap", "rev": "v0.7.1"},
         "note": "Declarations from tags, the inside-out and outside-in observers, and AWS findings as the method's findings. After aws_core and aydlette_vdr."
       }
     ]

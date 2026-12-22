@@ -50,7 +50,7 @@ belongs to others:
 [`examples/aws-provider.boot.json`](examples/aws-provider.boot.json) is a TAP boot record for a provider on AWS: the
 two plugins with exactly the plugins they read, pinned, one run configuration for aws_core's sweep and one naming the
 governed profile, and the collectors in the order they must run. TAP's `manage.py boot --profile <name> --check`
-resolves it. It pins the v0.7.0 releases of both plugins and fedramp_20x_vdr 0.6.0. Every plugin is pinned by
+resolves it. It pins the v0.7.1 releases of both plugins and fedramp_20x_vdr 0.6.0. Every plugin is pinned by
 commit except this adapter, which is pinned by its tag: a release cannot name its own commit. To adopt it:
 
 1. Copy it into your TAP installation's `boot/`, set the regions, and give aws_core a read-only credential. If your
@@ -159,7 +159,9 @@ IAM Access Analyzer does analyse those policies. Where an external-access analyz
 is active, has no archive rule, had all its active findings read and reports nothing for the resource, the observer
 writes "no path" (method `access-analyzer-no-finding`). If any of that does not hold, the resource stays unobserved.
 
-Configured flows: each CloudFront origin to its S3 bucket or API Gateway API, and each `INVOKES_LAMBDA` edge.
+Configured flows: each CloudFront origin to its S3 bucket or API Gateway API, each `INVOKES_LAMBDA` edge, and each load
+balancer to the instances, functions and load balancers it routes to, through its listeners, rules and target groups. A
+target registered by IP address gets no flow, because aws_core draws no edge to it.
 
 Unauthenticated ingress (`unauth-ingress`): whether a request can reach a resource without authenticating. It backs the
 method's Modified Privileges Required.

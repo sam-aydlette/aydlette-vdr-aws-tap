@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.1
+
+Runs on aydlette_vdr 0.7.1. Ratings can get stricter on a grid with load balancers, and flows no declaration names are
+queued for each of their targets.
+
+- A load balancer's targets are flows from it (REQ-IRV-8; flows-7). The observer follows each Application, Network,
+  Gateway and Classic Load Balancer through its listeners, rules and target groups, and through a load balancer behind
+  it, to the instances, functions and load balancers it routes to. An instance with no public address behind an
+  internet-facing load balancer now reads public-backed. Before, both observers said it had no path and it was rated
+  not reachable.
+- With aydlette_vdr 0.7.1, an instance tagged internal behind such a load balancer fails G4, even when nothing declares
+  the load balancer.
+- Proven on a test grid. The real account the release ran against has no load balancer: its 36 open findings rate the
+  same under the 0.7.0 and 0.7.1 core.
+- Known limit: a target registered by IP address gets no flow, because aws_core draws no edge to it. An instance
+  registered that way can still read as having no path.
+- CI and the quickstart (`examples/aws-provider.boot.json`) pin aydlette_vdr 0.7.1.
+
 ## 0.7.0
 
 Runs on aydlette_vdr 0.7.0 and fedramp_20x_vdr 0.6.0, so the floor is now TAP 0.8.0. No change to what this adapter collects

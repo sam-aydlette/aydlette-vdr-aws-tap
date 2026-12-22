@@ -52,6 +52,11 @@ EDGE_TYPES = (
     "ATTACHES_POLICY__aws_core",
     "MEMBER_OF_IAM_GROUP__aws_core",
     "HOLDS_INLINE_POLICY__aws_core",
+    "LISTENS_ON_LOAD_BALANCER__aws_core",
+    "EVALUATES_LISTENER_RULE__aws_core",
+    "FORWARDS_TO_TARGET_GROUP__aws_core",
+    "ROUTES_TO_TARGET__aws_core",
+    "ROUTES_TRAFFIC__aws_core",
 )
 
 #: The registry key the observer runs under, by which the coverage Search finds its configuration.

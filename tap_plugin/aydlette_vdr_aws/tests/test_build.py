@@ -93,6 +93,23 @@ def test_observations_cover_paths_and_configured_flows():
     assert counts["flows"] == 1
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-flows-7")
+@pytest.mark.spec("req-aydlette-vdr-aws-batch-4")
+def test_a_load_balancer_flow_is_as_old_as_the_oldest_step_of_its_freshest_route():
+    def at(t, eid, hours):
+        return Resource(eid, AWS + t, eid, f"arn:{eid}", {}, {}, None, NOW - timedelta(hours=hours))
+
+    resources = [at("alb", "alb", 1), at("target_group", "tg", 3), at("target_group", "gone", 90),
+                 at("ec2_instance", "web", 2)]  # fmt: skip
+    edges = [Edge("FORWARDS_TO_TARGET_GROUP__aws_core", "alb", g) for g in ("tg", "gone")]
+    edges += [Edge("ROUTES_TO_TARGET__aws_core", g, "web") for g in ("tg", "gone")]
+    for order in (edges, edges[::-1]):
+        doc, counts = build.build_document(resources, order, NOW)
+        (flow,) = [n["node"] for n in nodes_of(doc, build.OBSERVATION) if n["node"]["kind"] == "flow"]
+        assert flow["observation_key"] == "arn:alb>arn:web|flow" and counts["flows"] == 1
+        assert flow["observed_at"] == (NOW - timedelta(hours=3)).isoformat()
+
+
 @pytest.mark.spec("req-aydlette-vdr-aws-batch-2")
 def test_identities_are_stable_across_runs():
     """A rerun must update the same nodes, not add new ones."""
