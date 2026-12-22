@@ -29,8 +29,14 @@ grants access from outside the account, and says whether that access is public. 
 its own observation: a path when any of its findings is public, no path when none is. A resource with no finding gets
 nothing, because the absence of a finding does not show the analyzer covers the resource. Rule: access-analyzer-external-access.
 
-Configured flows (kind ``flow``): a CloudFront origin to its S3 bucket or API Gateway API, and an `INVOKES_LAMBDA` edge
-(API Gateway or EventBridge to Lambda). These are what make a component public-backed.
+Configured flows (kind ``flow``): a CloudFront origin to its S3 bucket or API Gateway API, an `INVOKES_LAMBDA` edge
+(API Gateway or EventBridge to Lambda), and a load balancer to each instance, function or load balancer it routes to
+(`load_balancer_flows`). These are what make a component public-backed.
+
+A load balancer's flow runs from the load balancer itself, through its listeners, rules and target groups, and through
+a load balancer behind it, so what it serves is backed by the front door and not by a step in between. Rule conditions,
+weights and target health are not read, which can only add flows. A target registered by IP address gets no flow:
+aws_core draws no edge to it.
 
 Unauthenticated ingress (kind ``unauth-ingress``): can a request reach this resource without authenticating? It backs
 the method's Modified Privileges Required. Answered only for resources reached by requests the observer can see:
@@ -75,7 +81,7 @@ import re
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any
 from urllib.parse import unquote
@@ -463,9 +469,76 @@ def unauth_ingress(r: Resource, ctx: dict[str, Any]) -> Found | None:
 _S3_ORIGIN = re.compile(r"^([a-z0-9.\-]+)\.s3[.\-]")
 _APIGW_ORIGIN = re.compile(r"^([a-z0-9]+)\.execute-api\.")
 
+_LOAD_BALANCERS = (AWS + "alb", AWS + "elb")
+#: What a load balancer's flow ends at. The steps on the way (listener, rule, target group) get no flow of their own.
+_SERVED = (AWS + "ec2_instance", AWS + "lambda", *_LOAD_BALANCERS)
+#: aws_core's edges from a load balancer towards its targets. ROUTES_TRAFFIC is the direct edge aws_core keeps when it
+#: could not read a load balancer's listeners.
+_ROUTE_STEPS = frozenset(
+    {
+        "EVALUATES_LISTENER_RULE__aws_core",
+        "FORWARDS_TO_TARGET_GROUP__aws_core",
+        "ROUTES_TO_TARGET__aws_core",
+        "ROUTES_TRAFFIC__aws_core",
+    }
+)
+_UNDATED = datetime.max.replace(tzinfo=UTC)
+
+
+def load_balancer_flows(resources: list[Resource], edges: list[Edge]) -> list[Found]:
+    """One flow from each load balancer to each resource it routes to, over every step between them."""
+    by_id = {r.entity_id: r for r in resources}
+    steps: dict[str, set[str]] = defaultdict(set)
+    for e in edges:
+        if e.edge_type == "LISTENS_ON_LOAD_BALANCER__aws_core":
+            steps[e.target].add(e.source)  # drawn from the listener to its load balancer
+        elif e.edge_type in _ROUTE_STEPS:
+            steps[e.source].add(e.target)
+        elif e.edge_type == "INVOKES_LAMBDA__aws_core":
+            source = by_id.get(e.source)
+            if source is not None and source.entity_type == AWS + "target_group":
+                steps[e.source].add(e.target)
+
+    def read_at(entity_id: str) -> datetime:
+        r = by_id.get(entity_id)
+        return (r.observed_at if r is not None else None) or _UNDATED
+
+    out: list[Found] = []
+    for lb in resources:
+        if lb.entity_type not in _LOAD_BALANCERS:
+            continue
+        # A route is as old as its oldest step. Of several routes to one target the freshest dates the flow, so a
+        # stale route never ages out one that still stands.
+        reached = {lb.entity_id: read_at(lb.entity_id)}
+        todo = [lb.entity_id]
+        while todo:
+            here = todo.pop()
+            for step in steps.get(here, ()):
+                at = min(reached[here], read_at(step))
+                if step not in reached or at > reached[step]:
+                    reached[step] = at
+                    todo.append(step)
+        scheme = lb.fields.get("scheme") or (lb.configuration or {}).get("Scheme") or "unknown"
+        for target, at in sorted(reached.items()):
+            r = by_id.get(target)
+            if r is None or r.entity_type not in _SERVED or target == lb.entity_id:
+                continue
+            out.append(
+                Found(
+                    target,
+                    "flow",
+                    True,
+                    "load-balancer-target",
+                    f"load balancer {lb.name} (scheme {scheme}) routes to {r.name}",
+                    source=lb.entity_id,
+                    extra={} if at == _UNDATED else {"observed_at": at.isoformat()},
+                )
+            )
+    return out
+
 
 def configured_flows(resources: list[Resource], edges: list[Edge]) -> list[Found]:
-    """Flows the configuration sets up: CloudFront origins and INVOKES_LAMBDA."""
+    """Flows the configuration sets up: CloudFront origins, INVOKES_LAMBDA and load balancer targets."""
     by_bucket = {r.fields.get("name") or r.name: r for r in resources if r.entity_type == AWS + "s3_bucket"}
     by_api = {
         r.fields.get("api_id"): r
@@ -502,7 +575,7 @@ def configured_flows(resources: list[Resource], edges: list[Edge]) -> list[Found
             out.append(
                 Found(e.target, "flow", True, "invokes-lambda", "INVOKES_LAMBDA edge on the grid", source=e.source)
             )
-    return out
+    return out + load_balancer_flows(resources, edges)
 
 
 #: Service principals whose use of a role aws_core records as an `ASSUMES_ROLE` edge, and the type that edge starts at.

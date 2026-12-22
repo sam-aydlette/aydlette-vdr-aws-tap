@@ -221,6 +221,37 @@ def test_cloudfront_origins_and_invokes_lambda_are_flows():
     assert {(f.source, f.target) for f in flows} == {("cf", "b"), ("cf", "api"), ("api", "fn")}
 
 
+@pytest.mark.spec("req-aydlette-vdr-aws-flows-7")
+def test_a_load_balancers_targets_are_flows_from_it():
+    """The steps aws_core draws: an application load balancer through a listener, a rule and a target group, a network
+    one from its listener straight to the group, and a classic one straight to its instances."""
+    nlb, alb = R("elb", "nlb"), R("alb", "alb", fields={"scheme": "internal"})
+    classic, old = R("elb", "classic"), R("alb", "old")
+    targets = [R("ec2_instance", "web"), R("lambda", "fn"), R("ec2_instance", "legacy"), R("ec2_instance", "direct")]
+    steps = [R("elb_listener", "l1"), R("elb_listener", "l2"), R("elasticloadbalancingv2_listener_rule", "rule"),
+             R("target_group", "tg1"), R("target_group", "tg2"), R("target_group", "unused")]  # fmt: skip
+    edges = [
+        Edge("LISTENS_ON_LOAD_BALANCER__aws_core", "l1", "nlb"),
+        Edge("FORWARDS_TO_TARGET_GROUP__aws_core", "l1", "tg1"),
+        Edge("ROUTES_TO_TARGET__aws_core", "tg1", "alb"),
+        Edge("LISTENS_ON_LOAD_BALANCER__aws_core", "l2", "alb"),
+        Edge("EVALUATES_LISTENER_RULE__aws_core", "l2", "rule"),
+        Edge("FORWARDS_TO_TARGET_GROUP__aws_core", "rule", "tg2"),
+        Edge("ROUTES_TO_TARGET__aws_core", "tg2", "web"),
+        Edge("INVOKES_LAMBDA__aws_core", "tg2", "fn"),
+        Edge("ROUTES_TO_TARGET__aws_core", "classic", "legacy"),
+        Edge("ROUTES_TRAFFIC__aws_core", "old", "direct"),
+        Edge("ROUTES_TO_TARGET__aws_core", "unused", "legacy"),  # a target group no load balancer forwards to
+    ]
+    flows = observe.load_balancer_flows([nlb, alb, classic, old, *targets, *steps], edges)
+    # What the internal load balancer serves is a flow from the network one in front of it too: that is the front door.
+    assert {(f.source, f.target) for f in flows} == {
+        ("nlb", "alb"), ("nlb", "web"), ("nlb", "fn"), ("alb", "web"), ("alb", "fn"),
+        ("classic", "legacy"), ("old", "direct"),
+    }  # fmt: skip
+    assert len(flows) == 7 and all(f.kind == "flow" and f.path_found for f in flows)
+
+
 @pytest.mark.spec("req-aydlette-vdr-aws-inside-out-9")
 def test_stage_takes_its_apis_answer():
     api = R("apigateway_http_api", "api", cfg={"DisableExecuteApiEndpoint": False})

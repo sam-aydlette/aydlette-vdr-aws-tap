@@ -39,7 +39,7 @@ Statuses follow the core spec: an acceptance criterion is `Implemented` only whe
 | --- | --- | :---: | --- |
 | req-aydlette-vdr-aws-tags | [Declarations From Tags](#declarations-from-tags) | Implemented | ExposureIntent (or InternetReachable), DataSensitivity, MissionCriticality (or MissionCritical), AgencyScope and the deciders, as tags; bad values dropped and reported. |
 | req-aydlette-vdr-aws-inside-out | [Inside-Out Rules](#inside-out-rules) | In Development | One rule per resource type over aws_core's facts; a rule that cannot answer emits nothing, never a guess. |
-| req-aydlette-vdr-aws-flows | [Flows](#flows) | In Development | Configured flows (CloudFront origins, INVOKES_LAMBDA) are observed; ReceivesFrom tags declare flows and what they carry. |
+| req-aydlette-vdr-aws-flows | [Flows](#flows) | In Development | Configured flows (CloudFront origins, INVOKES_LAMBDA, load balancer targets) are observed; ReceivesFrom tags declare flows and what they carry. |
 | req-aydlette-vdr-aws-access | [Access](#access) | Implemented | Who holds an IAM role or customer-managed policy, from trust policies, attachments, group membership and identity policy documents; no answer while any principal's permissions were not all read. |
 | req-aydlette-vdr-aws-ingress | [Unauthenticated Ingress](#unauthenticated-ingress) | Implemented | Whether a request can reach a component without authenticating, from API Gateway route authorization, the token issuer's sign-up setting and function URL auth; answered only where every request is visible. |
 | req-aydlette-vdr-aws-outside-in | [Outside-In Probe](#outside-in-probe) | Implemented | One TLS connection and one GET per internet endpoint, attributed by hostname; a failed probe is never read as no path; a resource with no public name or address has nothing to probe. |
@@ -128,7 +128,7 @@ RID: `req-aydlette-vdr-aws-flows`
 
 Status: `In Development`
 
-A CloudFront origin pointing at an S3 bucket or API Gateway API, and an `INVOKES_LAMBDA` edge, are observed flows. `ReceivesFrom` declares the flows into a component, each with the data flags it carries or `metadata` and a `FlowMetadataReason`. A sender the tag names but the grid does not have is counted, never invented.
+A CloudFront origin pointing at an S3 bucket or API Gateway API, an `INVOKES_LAMBDA` edge, and a load balancer's route to a target are observed flows. `ReceivesFrom` declares the flows into a component, each with the data flags it carries or `metadata` and a `FlowMetadataReason`. A sender the tag names but the grid does not have is counted, never invented.
 
 #### From the paper
 
@@ -149,6 +149,7 @@ A CloudFront origin pointing at an S3 bucket or API Gateway API, and an `INVOKES
 | req-aydlette-vdr-aws-flows-4 | ReceivesFrom becomes a declared flow | Implemented | REQ-PAI-5:  | `test_receives_from_becomes_a_declared_flow_between_the_two_resources` |
 | req-aydlette-vdr-aws-flows-5 | An unknown sender is counted, not invented | Implemented |  | `test_an_unknown_sender_is_counted_not_invented` |
 | req-aydlette-vdr-aws-flows-6 | VPC Flow Logs as a telemetry observer | Backlog | REQ-IRV-8:  | No flow logs in the account today. |
+| req-aydlette-vdr-aws-flows-7 | A load balancer's targets are flows from it | Implemented | REQ-IRV-8: Each instance, function or load balancer a load balancer routes to, through its listeners, rules and target groups and any load balancer behind it, gets a flow from that load balancer, dated by the oldest step of its freshest route. On a grid, an instance with no public address behind an internet-facing load balancer is public-backed, never internal. Conditions, weights and health are not read, which can only add flows. | `test_a_load_balancers_targets_are_flows_from_it`, `test_an_instance_behind_an_internet_facing_load_balancer_is_public_backed` (grid). A target registered by IP address gets no flow: aws_core draws no edge to it. |
 
 ### Access
 ----
